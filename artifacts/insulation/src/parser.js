@@ -4,6 +4,7 @@ import {
   bandJoistTotal,
   slopeSquareFeet
 } from "./calculations.js";
+import { CATEGORY_PATTERNS, contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
 
 const NUMBER_WORDS = Object.freeze({
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -14,20 +15,7 @@ const NUMBER_WORDS = Object.freeze({
   eighty: 80, ninety: 90, hundred: 100
 });
 
-const SECTION_PATTERNS = [
-  ["basement exterior", /\b(?:basement\s+exterior|exterior\s+basement)(?:\s+walls?)?\b/i],
-  ["exterior walls", /\bexterior\s+walls?\b/i],
-  ["party walls", /\bparty\s+walls?\b/i],
-  ["band joists", /\b(?:band\s+joists?|b\s*j)\b/i],
-  ["attic", /\b(?:attic|sprinkler\s+insulation)\b/i],
-  ["batt ceilings", /\b(?:batt\s+ceilings?|ca\s*flat)\b/i],
-  ["baffles", /\bbaffles?\b/i],
-  ["slopes", /\bslopes?\b/i],
-  ["garage ceiling", /\bgarage\s+ceiling\b/i],
-  ["sill", /\bsills?\b/i],
-  ["caulk", /\bcaulk\b/i],
-  ["foam", /\bfoam\b/i]
-];
+const SECTION_PATTERNS = CATEGORY_PATTERNS;
 
 const MATERIAL_PATTERN = /\bR\s*[- ]?\s*(11|13|15|19|20|21|30|38|49)\b/i;
 const WALL_SECTIONS = ["exterior walls", "basement exterior", "party walls"];
@@ -83,29 +71,13 @@ export function normalizeNumbers(input) {
 
 export function detectSection(input) {
   const text = String(input ?? "");
-  return SECTION_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] ?? null;
+  return SECTION_PATTERNS.find(([, pattern]) => pattern.test(text))?.[0] ??
+    contextualCategoryMentions(text).find(m => m.section)?.section ?? null;
 }
 
 export function findSectionMentions(text) {
-  const mentions = [];
-  for (const [section, pattern] of SECTION_PATTERNS) {
-    const globalPattern = new RegExp(pattern.source, `${pattern.flags}g`);
-    for (const match of text.matchAll(globalPattern)) {
-      mentions.push({
-        section,
-        start: match.index,
-        end: match.index + match[0].length
-      });
-    }
-  }
-  mentions.sort((left, right) => left.start - right.start || right.end - left.end);
-
-  const nonOverlapping = [];
-  for (const mention of mentions) {
-    if (nonOverlapping.length && mention.start < nonOverlapping.at(-1).end) continue;
-    nonOverlapping.push(mention);
-  }
-  return nonOverlapping;
+  const explicit = explicitCategoryMentions(text);
+  return [...explicit, ...contextualCategoryMentions(text, explicit)].sort((a,b) => a.start-b.start);
 }
 
 function hasUnlabeledSectionChangeCue(text, mentions) {
@@ -137,6 +109,9 @@ function sumPairAreas(pairs) {
 }
 
 function sectionScopedText(text, section) {
+  const mentions = findSectionMentions(text);
+  // A label at the end of one measurement still owns its preceding inputs.
+  if (mentions.length === 1 && mentions[0].section === section) return text;
   const selectedPattern = SECTION_PATTERNS.find(([name]) => name === section)?.[1];
   if (!selectedPattern) return text;
   const selectedMatch = selectedPattern.exec(text);
@@ -213,6 +188,7 @@ function parseWall(text, section, result) {
 
 export function parseTranscript(rawTranscript, currentSection = null, currentMaterial = null) {
   const normalizedTranscript = normalizeNumbers(rawTranscript);
+  const ambiguous = contextualCategoryMentions(normalizedTranscript, explicitCategoryMentions(normalizedTranscript), normalizeSectionContext(currentSection)).find(m => m.ambiguousCategory);
   const detectedSection = detectSection(normalizedTranscript);
   const wallMeasurement = /\bwalls?\b|\bbays?\b/.test(normalizedTranscript);
   const selectedSection = normalizeSectionContext(currentSection);
@@ -231,6 +207,13 @@ export function parseTranscript(rawTranscript, currentSection = null, currentMat
     parsed: material ? { material } : {},
     message: "Waiting for the section and measurements."
   };
+
+  if (ambiguous) {
+    result.section = null;
+    result.requiresReview = true;
+    result.message = ambiguous.reason;
+    return result;
+  }
 
   if (!section) {
     result.message = wallMeasurement

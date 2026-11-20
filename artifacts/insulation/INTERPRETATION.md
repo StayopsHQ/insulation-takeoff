@@ -67,6 +67,26 @@ details, are included with confirmed measurements, and are logged as structured
   drafts can spend again. Server-side billing caps remain an OpenAI account setting.
 - There are no database writes in the interpretation endpoint.
 
+## Natural vocabulary and context
+
+`src/categoryVocabulary.js` is the shared alias vocabulary for every existing
+category. The parser and boundary detector use its patterns; the Worker includes
+the same vocabulary in its interpretation instructions. Add new confirmed
+terminology there with positive AND ambiguous/negative regression examples.
+
+Examples include outside/ext walls, shared/demising walls, rim joists/BJ,
+roof space, batt/bat ceilings/CAFLAT, slanted ceilings, garage lid/GACA,
+sill plates, caulking and foam sealant. Generic words do not automatically
+establish a category. "Bands" and "joists" need a takeoff-length list, linear
+measurement context, or a reliable immediately preceding Band Joists context.
+Floor/ceiling joist spacing, depth and unrelated uses must ask a local category
+question, not become a band-joist quantity.
+
+GPT may extract fields before or after their category label, in any category
+order. Source order, item ownership, explicit corrections and deterministic
+calculations remain authoritative. These aliases are an expandable vocabulary,
+not automatic model training or silent learning from unconfirmed guesses.
+
 ## Verification scope
 
 Tests mock the provider, never make paid calls. Independent model-shaped fixtures

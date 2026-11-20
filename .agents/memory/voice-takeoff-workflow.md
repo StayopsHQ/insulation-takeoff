@@ -25,3 +25,13 @@ job or section context.
 **How to apply:** Keep microphone/listening status based on native events, retain
 unsaved text on errors, and treat the actual iPhone recording experience as a
 separate hardware verification from mocked bridge tests.
+
+Greg varies terminology and measurement order; he may say "joists" or "bands"
+instead of "band joist". Do not require a memorized script or structured pauses.
+
+**Why:** The user said "he doesn’t always do his measurements the same" and asked
+for natural variants rather than exact phrase matching.
+
+**How to apply:** Support contextual aliases and varied field/category order.
+Do not infer Band Joists from ordinary joist structure/spacing or unrelated
+uses of "bands"; ask a targeted question on the ambiguous item only.

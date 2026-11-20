@@ -3,6 +3,7 @@ import { normalizeNumbers, parseTranscript } from "./parser.js";
 import { findVoiceSectionMentions } from "./voiceBoundaries.js";
 import { isBareSectionAnnouncement, removeBareAnnouncements } from "./reviewAnnouncements.js";
 import { splitCollapsedInlineCorrections } from "./inlineCorrectionEvents.js";
+import { contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
 
 const wallSections = ["exterior walls", "basement exterior", "party walls"];
 const numberTokens = text => (normalizeNumbers(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
@@ -22,8 +23,10 @@ export function measurementText(section, f) {
   return words.join(" ");
 }
 
-function fieldProblem(event, source) {
+function fieldProblem(event, source, previousSection = null) {
   const f = event.fields;
+  const ambiguous = contextualCategoryMentions(source, explicitCategoryMentions(source), previousSection).find(m => m.ambiguousCategory);
+  if (ambiguous) return ambiguous.reason;
   const numbers = numberTokens(source);
   if ([f.bays, f.spacing, f.height, f.length, f.width, f.quantity, ...f.lengths].some(v => v != null && v <= 0)) return "Review the zero or negative measurement; no positive value was guessed.";
   const values = [f.bays, f.spacing, f.height, f.length, f.width, f.quantity, ...f.lengths,
@@ -79,7 +82,7 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       (batch.ignoredAnnouncements ||= []).push(event.sourceText);
       continue;
     }
-    let problem = fieldProblem(event, event.sourceText);
+    let problem = fieldProblem(event, event.sourceText, batch.items.at(-1)?.section);
     if (event.kind === "clarification") {
       addIssue(event, event.clarification || "Clarify this part of the recording.");
       continue;
