@@ -2,6 +2,7 @@ import { validateShape } from "./interpretationContract.js";
 import { normalizeNumbers, parseTranscript } from "./parser.js";
 import { findVoiceSectionMentions } from "./voiceBoundaries.js";
 import { isBareSectionAnnouncement, removeBareAnnouncements } from "./reviewAnnouncements.js";
+import { splitCollapsedInlineCorrections } from "./inlineCorrectionEvents.js";
 
 const wallSections = ["exterior walls", "basement exterior", "party walls"];
 const numberTokens = text => (normalizeNumbers(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
@@ -57,6 +58,8 @@ function fieldProblem(event, source) {
 
 export function interpretedVoiceBatch(transcript, data, material = null, usage = null) {
   validateShape(data);
+  data = splitCollapsedInlineCorrections(data);
+  validateShape(data);
   const batch = { sourceText: transcript, boundaryVersion: 2, interpreter: "gpt", items: [], issues: [], metadata: {}, usage };
   const jobs = [...transcript.matchAll(/\b(?:start\s+)?job\s*(?:number\s*|#\s*)?(\d+)\b/ig)].map(m => m[1]);
   batch.metadata = { jobNumbers: [...new Set(jobs)], ...(jobs.length === 1 ? { jobNumber: jobs[0] } : {}) };
@@ -76,14 +79,29 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       (batch.ignoredAnnouncements ||= []).push(event.sourceText);
       continue;
     }
-    const problem = fieldProblem(event, event.sourceText);
+    let problem = fieldProblem(event, event.sourceText);
     if (event.kind === "clarification") {
       addIssue(event, event.clarification || "Clarify this part of the recording.");
       continue;
     }
     if (event.kind === "correction") {
-      const target = batch.items.find(item => item.id === event.targetId);
-      const scopeMatches = target && target.section === event.section && (target.area || target.section) === (event.area || event.section);
+      let target = batch.items.find(item => item.id === event.targetId);
+      // Only a short, field-specific inline height correction can use adjacency.
+      // Explicit targets and named area changes must never be guessed across.
+      const inlineHeight = !event.targetId && event.fields.height != null &&
+        /^(?:actually|correction|i mean)\b/i.test(event.sourceText.trim()) &&
+        /^(?:actually|correction|i mean)[,\s]*(?:it['’]s|it is|make (?:that|it))?\s*\d+(?:\.\d+)?\s*ft\s*(?:walls?|height)?[.!]?\s*$/i.test(normalizeNumbers(event.sourceText)) &&
+        Object.entries(event.fields).every(([key, value]) => key === "height" || value == null || Array.isArray(value) && !value.length);
+      const previous = batch.items.at(-1);
+      if (inlineHeight && previous && wallSections.includes(previous.section) &&
+          (!event.section || event.section === previous.section) &&
+          (!event.area || event.area === previous.area || event.area === previous.section) &&
+          !findVoiceSectionMentions(transcript.slice(transcript.indexOf(previous.originalText) + previous.originalText.length, start)).length) {
+        target = previous;
+        problem = fieldProblem({ ...event, section: target.section }, event.sourceText);
+      }
+      const scopeMatches = target && (inlineHeight && target === previous ||
+        target.section === event.section && (target.area || target.section) === (event.area || event.section));
       const changed = Object.entries(event.fields).filter(([, value]) => value != null && (!Array.isArray(value) || value.length));
       if (problem || event.clarification || !scopeMatches || !changed.length) {
         addIssue(event, problem || event.clarification || "Choose the earlier measurement this correction belongs to.", target ? [target.id] : []);

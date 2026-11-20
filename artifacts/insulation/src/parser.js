@@ -75,7 +75,7 @@ export function normalizeNumbers(input) {
     .replace(/\b(\d+(?:\.\d+)?)\s*[-‑–]\s*(foot|feet|ft|inches?|in)\b/g, "$1 $2")
     .replace(/\b(\d+(?:\.\d+)?)\s*(?:by|x|×|times)\s*(\d+(?:\.\d+)?)\b/g, "$1 x $2")
     .replace(/\b(16|24)\s*(?:inch(?:es)?|in\.?)?\s+or\s+(16|24)\s*(?:inch(?:es)?|in\.?)?\s*(?:on\s+center|at\s+center|centers?|o\.?c\.?)\b/g, "$1 oc or $2 oc")
-    .replace(/\b(16|24)\s*[- ]?(?:inch(?:es)?|in\.?)?\s*(?:on\s+center|at\s+center|centers?|o\.?c\.?)\b/g, "$1 oc")
+    .replace(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:inch(?:es)?|in\.?)?\s*(?:on\s+center|at\s+center|centers?|o\.?c\.?)\b/g, "$1 oc")
     .replace(/\b(on|at)\s+center\b/g, "oc")
     .replace(/\bfeet\b|\bfoot\b|\bft\.\b/g, "ft")
     .replace(/(\d+(?:\.\d+)?)\s*['’]/g, "$1 ft");
@@ -154,7 +154,7 @@ function sectionScopedText(text, section) {
 
 function parseWall(text, section, result) {
   const framingMatches = [...text.matchAll(/\b2\s*x\s*(4|6)\b/g)];
-  const spacingMatches = [...text.matchAll(/\b(16|24)\s*(?:oc|o\.c\.)\b/g)];
+  const spacingMatches = [...text.matchAll(/\b(\d+(?:\.\d+)?)\s*(?:oc|o\.c\.)\b/g)];
   if (
     new Set(framingMatches.map(match => match[1])).size > 1 ||
     new Set(spacingMatches.map(match => match[1])).size > 1
@@ -177,6 +177,12 @@ function parseWall(text, section, result) {
     ...(height ? { height: Number(height[1]) } : {}),
     ...(bays ? { bays: Number(bays[1]) } : {})
   };
+
+  if (spacing && ![16, 24].includes(Number(spacing[1]))) {
+    result.requiresReview = true;
+    result.message = `Spacing ${spacing[1]} inches on center is unsupported. Confirm the spacing for this wall; supported calculation rules are 16 or 24 OC. No wall area was calculated.`;
+    return;
+  }
 
   if (framing && spacing && height && bays) {
     const values = {

@@ -7,7 +7,7 @@ const object = properties => ({ type: "object", additionalProperties: false, pro
 export const INPUT_FIELDS = object({
   bays: nullableNumber,
   framing: { type: ["string", "null"], enum: ["2x4", "2x6", null] },
-  spacing: { type: ["number", "null"], enum: [16, 24, null] },
+  spacing: nullableNumber,
   height: nullableNumber,
   length: nullableNumber,
   width: nullableNumber,
