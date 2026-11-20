@@ -8,6 +8,7 @@ import { renderVoiceTakeoff } from "../../src/voiceTakeoffView.js";
 import { createCompletedTakeoffPdf } from "../../src/takeoffPdf.js";
 import * as batch from "../../src/voiceBatch.js";
 import { renderVoiceBatchReview } from "../../src/voiceBatchView.js";
+import { renderTakeoffTotals } from "../../src/takeoffTotalsView.js";
 import { formRowChoices, resolveFormRow } from "../../src/takeoffFormRows.js";
 import { interpretedVoiceBatch } from "../../src/interpretedBatch.js";
 
@@ -97,7 +98,7 @@ export async function voiceAppHarness(available = true, {
     }
   };
   context = vm.createContext({
-    ...parser, ...session, ...native, ...batch, interpretedVoiceBatch, renderVoiceBatchReview, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
+    ...parser, ...session, ...native, ...batch, interpretedVoiceBatch, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
     createBrowserVoiceRecorder: options => createBrowserVoiceRecorder({
       ...options,
       mediaDevices: browserCaptureSupported ? mediaDevices : {},

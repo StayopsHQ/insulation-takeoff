@@ -2,3 +2,4 @@
 - [Insulation Takeoff branding](insulation-takeoff-branding.md) — use the user-provided Fulcher logo and navy/red/white palette throughout this app.
 - [Native build readiness](native-build-readiness.md) — keep speech SDK versions pinned until Xcode/device verification; Linux sync is not a Swift build.
 - [Voice takeoff workflow](voice-takeoff-workflow.md) — native microphone CTA is primary; manual entry is separate; stop and review before processing.
+- [User-confirmed category rules](category-rules.md) — attics have their own total, never wall/caulk area; caulk is exterior walls only.

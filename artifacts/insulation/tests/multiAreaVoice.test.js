@@ -29,6 +29,7 @@ test("reported Band Joists/first-floor 26-bay/basement 30-bay leakage becomes sc
   assert.equal(batch.items[8].result.parsed.sprinklerInsulation, 403.2);
   assert.equal(batch.items[9].result.parsed.hasSprinklers, false);
   assert.deepEqual(takeoffTotals(batch.items.map(item => item.result)), {
+    wallSF:1231,atticSF:1776,
     totalMeasuredArea: 4252, bafflesLF: 50, exteriorWallSF: 691,
     caulkTubes: 13.82, foamUnits: 3.455, sprinklerArea: 403.2, blownArea: 1372.8
   });

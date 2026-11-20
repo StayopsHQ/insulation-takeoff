@@ -73,6 +73,8 @@ export function isExteriorWallMeasurement(entry) {
 
 export function takeoffTotals(entries = []) {
   let totalMeasuredArea = 0;
+  let wallSF = 0;
+  let atticSF = 0;
   let exteriorWallSF = 0;
   let bafflesLF = 0;
   let sprinklerArea = 0;
@@ -83,8 +85,10 @@ export function takeoffTotals(entries = []) {
     const section = String(entry.section || "").trim().toLowerCase();
     const area = finiteNumber(parsed.area ?? parsed.squareFeet ?? 0, "Measured area");
     if (!["caulk", "foam", "baffles"].includes(section)) totalMeasuredArea += area;
+    if (["exterior walls", "basement exterior", "party walls"].includes(section)) wallSF += area;
     if (isExteriorWallMeasurement(entry)) exteriorWallSF += area;
     if (section === "attic") {
+      atticSF += area;
       bafflesLF += (parsed.dimensionPairs || []).reduce((sum, pair) => sum + finiteNumber(pair[0], "Baffle length"), 0);
       sprinklerArea += finiteNumber(parsed.sprinklerInsulation ?? 0, "Sprinkler allocation");
       blownArea += finiteNumber(parsed.blownInsulation ?? 0, "Blown allocation");
@@ -94,6 +98,7 @@ export function takeoffTotals(entries = []) {
   exteriorWallSF = clean(exteriorWallSF);
   const caulkTubes = clean(exteriorWallSF / 50);
   return {
+    wallSF: clean(wallSF), atticSF: clean(atticSF),
     totalMeasuredArea: clean(totalMeasuredArea), bafflesLF: clean(bafflesLF),
     exteriorWallSF, caulkTubes, foamUnits: clean(caulkTubes * 0.25),
     sprinklerArea: clean(sprinklerArea), blownArea: clean(blownArea)

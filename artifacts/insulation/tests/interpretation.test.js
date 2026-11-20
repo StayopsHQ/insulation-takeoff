@@ -24,6 +24,7 @@ test("structured complete recording preserves twelve records, source ownership, 
   assert.equal(batch.items[3].corrections[0].targetId,"unfinished");
   assert.equal(batch.items[7].corrections[0].targetId,"ext2");
   assert.deepEqual(takeoffTotals(batch.items.map(i=>i.result)), {
+    wallSF:1231,atticSF:1776,
     totalMeasuredArea:4252,bafflesLF:50,exteriorWallSF:691,caulkTubes:13.82,foamUnits:3.455,sprinklerArea:403.2,blownArea:1372.8
   });
   const changed = recalculateBatchItem({...batch.items[10],text:"Slopes 18 by 12 no factor"});
@@ -190,7 +191,7 @@ test("the original exact acceptance example still calculates 3526 SF from interp
   assert.equal(batchReadyItems(batch).length,9);
   assert.deepEqual(batch.items.map(i=>i.result.parsed.squareFeet ?? i.result.parsed.area),[319,240,130,1344,432,385,216,220,240]);
   assert.deepEqual(takeoffTotals(batch.items.map(i=>i.result)),{
-    totalMeasuredArea:3526,bafflesLF:50,exteriorWallSF:559,caulkTubes:11.18,foamUnits:2.795,sprinklerArea:403.2,blownArea:1372.8
+    wallSF:689,atticSF:1776,totalMeasuredArea:3526,bafflesLF:50,exteriorWallSF:559,caulkTubes:11.18,foamUnits:2.795,sprinklerArea:403.2,blownArea:1372.8
   });
 });
 

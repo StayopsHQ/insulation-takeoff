@@ -53,6 +53,7 @@ function formatQuantity(entry) {
 
 export function prepareTakeoffFormData({ job = {}, entries = [], date = new Date() } = {}) {
   return {
+    totals: takeoffTotals(entries),
     headers: {
       date: date instanceof Date ? date.toLocaleDateString("en-US") : String(date || ""),
       lot: job.lot || "",
@@ -188,6 +189,17 @@ export async function createCompletedTakeoffPdf(templateBytes, options = {}) {
       drawTopText(page, font, measurements.join("; "), 314, row.top, 170, 6.2);
     }
     drawTopText(page, font, displayNumber(quantity), 491, row.top, 29, 7);
+  }
+
+  // Category totals in unused space BELOW the original tables on page two.
+  // Never reuse the printed Book/Contract/Discount price cells or add pages.
+  const confirmed = options.entries.filter(entry => entry.status === "calculated" && !entry.requiresReview);
+  if (confirmed.some(entry => ["exterior walls", "basement exterior", "party walls"].includes(entry.section))) {
+    drawTopText(secondPage, font, `Wall square footage: ${displayNumber(data.totals.wallSF)} SF (excludes attics)`, 35, 490, 530, 9);
+  }
+  if (confirmed.some(entry => entry.section === "attic")) {
+    drawTopText(secondPage, font, `Attic square footage: ${displayNumber(data.totals.atticSF)} SF`, 35, 505, 530, 9);
+    drawTopText(secondPage, font, `Attic allocations: sprinkler ${displayNumber(data.totals.sprinklerArea)} SF / blown ${displayNumber(data.totals.blownArea)} SF (included in attic total)`, 35, 520, 530, 8);
   }
 
   return document.save();

@@ -59,6 +59,7 @@ test("partial wall corrections have real targets without borrowing a different s
 test("derived totals use only eligible areas and do not add attic allocations twice", () => {
   const entries = parseVoiceBatch(ACCEPTANCE_TRANSCRIPT).items.map(item=>item.result);
   assert.deepEqual(takeoffTotals(entries), {
+    wallSF:689,atticSF:1776,
     totalMeasuredArea:3526,bafflesLF:50,exteriorWallSF:559,caulkTubes:11.18,foamUnits:2.795,
     sprinklerArea:403.2,blownArea:1372.8
   });

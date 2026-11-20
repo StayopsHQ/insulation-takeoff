@@ -8,6 +8,7 @@ import { renderVoiceTakeoff } from "./voiceTakeoffView.js";
 import { createCompletedTakeoffPdf } from "./takeoffPdf.js";
 import { parseVoiceBatch, recalculateBatchItem, changeBatchSection, batchReadyItems, upgradeVoiceBatch } from "./voiceBatch.js";
 import { renderVoiceBatchReview } from "./voiceBatchView.js";
+import { renderTakeoffTotals } from "./takeoffTotalsView.js";
 import { interpretedVoiceBatch } from "./interpretedBatch.js";
 import { formRowChoices, resolveFormRow } from "./takeoffFormRows.js";
 
@@ -315,6 +316,7 @@ function renderJob() {
         </details>
         <div class="measurements-title"><h2>Measurements</h2><span>${state.entries.length} ${state.entries.length === 1 ? "entry" : "entries"}</span></div>
         <div id="entries">${renderEntries()}</div>
+        ${state.entries.length ? `<div id="savedTakeoffTotals">${renderTakeoffTotals(state.entries, state.entries.every(entry => entry.status === "calculated" && !entry.requiresReview))}</div>` : ""}
         <section class="takeoff-finish" aria-label="Finish takeoff">
           ${button("Finish & save original form", "finishTakeoff", "primary block")}
           <p class="takeoff-finish-hint">Review or edit each measurement above, then create the original two-page takeoff form.</p>
