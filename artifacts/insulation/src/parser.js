@@ -5,6 +5,7 @@ import {
   slopeSquareFeet
 } from "./calculations.js";
 import { CATEGORY_PATTERNS, contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
+import { hasAddOnWords } from "./takeoffOptions.js";
 
 const NUMBER_WORDS = Object.freeze({
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
@@ -18,7 +19,7 @@ const NUMBER_WORDS = Object.freeze({
 const SECTION_PATTERNS = CATEGORY_PATTERNS;
 
 const MATERIAL_PATTERN = /\bR\s*[- ]?\s*(11|13|15|19|20|21|30|38|49)\b/i;
-const WALL_SECTIONS = ["exterior walls", "basement exterior", "party walls"];
+const WALL_SECTIONS = ["exterior walls", "basement exterior", "party walls", "garage walls"];
 
 // A selected section must be a complete known label, not a substring in arbitrary text.
 export function normalizeSectionContext(value) {
@@ -62,9 +63,9 @@ export function normalizeNumbers(input) {
     .replace(/\b(\d+(?:\.\d+)?)\s+and\s+(?:a\s+)?half\b/g, (_, whole) => String(Number(whole) + 0.5))
     .replace(/\b(\d+(?:\.\d+)?)\s*[-‑–]\s*(foot|feet|ft|inches?|in)\b/g, "$1 $2")
     .replace(/\b(\d+(?:\.\d+)?)\s*(?:by|x|×|times)\s*(\d+(?:\.\d+)?)\b/g, "$1 x $2")
-    .replace(/\b(16|24)\s*(?:inch(?:es)?|in\.?)?\s+or\s+(16|24)\s*(?:inch(?:es)?|in\.?)?\s*(?:on\s+center|at\s+center|centers?|o\.?c\.?)\b/g, "$1 oc or $2 oc")
-    .replace(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:inch(?:es)?|in\.?)?\s*(?:on\s+center|at\s+center|centers?|o\.?c\.?)\b/g, "$1 oc")
-    .replace(/\b(on|at)\s+center\b/g, "oc")
+    .replace(/\b(16|24)\s*(?:inch(?:es)?|in\.?)?\s+or\s+(16|24)\s*(?:inch(?:es)?|in\.?)?\s*(?:(?:on|at)\s+centers?|in\s+the\s+centers?|centers?|o\.?c\.?)\b/g, "$1 oc or $2 oc")
+    .replace(/\b(\d+(?:\.\d+)?)\s*[- ]?(?:inch(?:es)?|in\.?)?\s*(?:(?:on|at)\s+centers?|in\s+the\s+centers?|centers?|o\.?c\.?)\b/g, "$1 oc")
+    .replace(/\b(?:(?:on|at)\s+centers?|in\s+the\s+centers?)\b/g, "oc")
     .replace(/\bfeet\b|\bfoot\b|\bft\.\b/g, "ft")
     .replace(/(\d+(?:\.\d+)?)\s*['’]/g, "$1 ft");
 }
@@ -207,6 +208,9 @@ export function parseTranscript(rawTranscript, currentSection = null, currentMat
     parsed: material ? { material } : {},
     message: "Waiting for the section and measurements."
   };
+  if (section === "garage ceiling" && hasAddOnWords(rawTranscript)) {
+    Object.assign(result.parsed, {optionalAddOn:true, includeInTakeoff:false});
+  }
 
   if (ambiguous) {
     result.section = null;
@@ -242,6 +246,16 @@ export function parseTranscript(rawTranscript, currentSection = null, currentMat
   }
 
   if (section === "band joists") {
+    if (/\b\d+(?:\.\d+)?\s*(?:ft\s*)?x\s*\d+(?:\.\d+)?\b/i.test(normalizedTranscript)) {
+      result.requiresReview = true;
+      result.message = "Are these band-joist lengths or building dimensions? Confirm the lengths; no perimeter or extra dimension was inferred.";
+      return result;
+    }
+    if (/\b\d+\s+(?:of\s+them|joists?|joisen|pieces?)\b/i.test(normalizedTranscript)) {
+      result.requiresReview = true;
+      result.message = "Is this a rim/band joist piece count or a length in feet? The band-joist rule needs lengths; no length was inferred from a count.";
+      return result;
+    }
     const measurementText = normalizedTranscript.replace(/\bR\s*[- ]?\s*(11|13|15|19|20|21|30|38|49)\b/ig, " ");
     const numbers = (measurementText.match(/\d+(?:\.\d+)?/g) || []).map(Number);
     const measurements = numbers;

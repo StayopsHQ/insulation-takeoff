@@ -14,3 +14,15 @@ Caulk is total EXTERIOR WALL square footage divided by 50; foam is 25% of that t
 **Why:** The user explicitly corrected the earlier combined-area interpretation: "It should be the total square footage of the exterior walls divided by 50 to get your caulk tubes number."
 
 **How to apply:** Never restore the older combined basement/band-joist caulk base when updating calculations or regression expectations.
+
+Garage-ceiling add-ons must be explicitly selected before inclusion in the main
+takeoff totals or original form. Retain the measurement when the option is excluded.
+Cathedral ceiling and flat roof measurements remain distinct roof/ceiling
+categories, not attic or wall area.
+
+**Why:** The user explicitly distinguished these surfaces in Greg's second
+dictation sample and called the garage ceiling an optional add-on.
+
+**How to apply:** Do not infer option selection, missing dimensions, supported
+spacing from "60 on center"/"10 foot on center", or rim-joist lengths from a
+piece count. Ask only about the unresolved group and retain clear measurements.

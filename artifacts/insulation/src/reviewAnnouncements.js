@@ -5,6 +5,7 @@ export function isBareSectionAnnouncement(text) {
     .replace(/^[,.;:!?\s]+|[,.;:!?\s]+$/g, "")
     .replace(/^(?:and\s+then|and\s+|then\s+|next\s+|another\s+|in\s+the\s+)/, "")
     .trim();
+  if (/^garage\s+ceilings?\s+(?:(?:is|are)\s+)?(?:(?:gonna|going\s+to)\s+be\s+)?(?:an?\s+)?(?:optional\s+)?add[ -]?on$/.test(label)) return true;
   return /^(?:(?:unfinished|finished)\s+(?:area|space)|(?:first|second|third|main)\s+floor\s+walls?|exterior\s+walls?|basement(?:\s+exterior)?(?:\s+walls?)?|party\s+walls?|attic|slopes?|band\s+joists?|garage\s+ceiling|batt\s+ceilings?|baffles|caulk|foam|sill)(?:\s+(?:area|section|measurements?))?$/.test(label);
 }
 

@@ -2,7 +2,7 @@ import { batchReadyItems, batchIndividuallyReadyItems } from "./voiceBatch.js";
 import { renderTakeoffTotals } from "./takeoffTotalsView.js";
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-export const BATCH_SECTIONS = ["exterior walls", "basement exterior", "party walls", "attic", "slopes", "band joists", "batt ceilings", "garage ceiling", "baffles", "sill", "caulk", "foam"];
+export const BATCH_SECTIONS = ["exterior walls", "basement exterior", "party walls", "attic", "slopes", "band joists", "batt ceilings", "garage ceiling", "garage walls", "cathedral ceiling", "flat roof", "baffles", "sill", "caulk", "foam"];
 const options = selected => `<option value="">Choose section…</option>${BATCH_SECTIONS.map(section => `<option value="${section}"${section === selected ? " selected" : ""}>${section}</option>`).join("")}`;
 
 export function renderVoiceBatchReview(batch) {
@@ -39,6 +39,10 @@ export function renderVoiceBatchReview(batch) {
           : '<small data-batch-status="needs-choice">Needs your choice before saving</small>'}
         ${issues.filter(issue => issue.candidateIds.includes(item.id)).map(issue => `<p class="voice-batch-issue-reason">Pending clarification: ${escape(issue.reason)}</p>`).join("")}
         <p class="voice-batch-result">${escape(item.result.message)}</p>
+        ${item.optionalAddOn ? `<label class="addon-choice"><input type="checkbox" data-batch-addon="${escape(item.id)}"${item.includeInTakeoff ? " checked" : ""}${item.saved ? " disabled" : ""}> Include garage ceiling add-on in takeoff totals and original form</label><small>${item.includeInTakeoff ? "Add-on included by your selection." : "Optional add-on excluded. Measurement is retained for review."}</small>` : ""}
+        ${item.accessNotes?.length ? `<p class="voice-access-note"><strong>Access note:</strong> ${item.accessNotes.map(escape).join("; ")}</p>` : ""}
+        ${item.materialNotes?.length ? `<p><strong>Material note:</strong> ${item.materialNotes.map(escape).join("; ")}</p>` : ""}
+        ${Object.keys(item.inheritedInputs || {}).length ? `<small>Retained from the preceding wall in this area: ${Object.entries(item.inheritedInputs).map(([key, {value}]) => escape(`${key} ${value}`)).join(", ")}. Check these inputs.</small>` : ""}
         ${item.corrections.map(correction => `<p class="voice-batch-applied"><strong>Correction applied:</strong> ${escape(correction.utterance)}</p>`).join("")}
         <details><summary>Section / original words</summary>
           <label>Section<select data-batch-section="${item.id}"${item.saved ? " disabled" : ""}>${options(item.section)}</select></label>

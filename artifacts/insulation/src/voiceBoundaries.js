@@ -29,6 +29,11 @@ export function findVoiceSectionMentions(text) {
     mentions.push({ start: match.index, end: match.index + match[0].length,
       section: null, contextualWallArea: true, area: match[0].toLowerCase() });
   }
+  for (const match of text.matchAll(new RegExp(`\\b${FLOOR}\\b`, "ig"))) {
+    if (mentions.some(m=>m.start<=match.index && m.end>match.index)) continue;
+    mentions.push({start:match.index,end:match.index+match[0].length,section:null,
+      contextualWallArea:true,area:match[0].toLowerCase()});
+  }
   for (const match of text.matchAll(/\b(?:wall\s+measurements?|another\s+wall|walls?(?=\s*[:;]))\b/ig)) {
     mentions.push({ start: match.index, end: match.index + match[0].length,
       section: null, contextualWallArea: true, area: null });

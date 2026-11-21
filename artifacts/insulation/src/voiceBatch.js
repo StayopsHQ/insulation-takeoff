@@ -2,6 +2,7 @@ import { findSectionMentions, normalizeNumbers, normalizeSectionContext, parseTr
 import { isCorrectionUtterance } from "./voiceSession.js";
 import { findVoiceSectionMentions, findMeasurementBoundaries } from "./voiceBoundaries.js";
 import { removeBareAnnouncements } from "./reviewAnnouncements.js";
+import { retainDictationMetadata } from "./dictationContext.js";
 
 // Interpret only explicit construction wording. All quantities come from parseTranscript.
 const CORRECTION = /\b(?:correction|correct that|actually|make that|make it|scratch that|i mean|i meant|sorry|rather|change|replace|instead of|no(?=\s*[,;]?\s+(?:\d|make\b|use\b|the\b)))\b/ig;
@@ -20,6 +21,10 @@ const FIELD_PATTERNS = [
 export function recalculateBatchItem(item) {
   delete item.validationMessage; // Explicit local editing revalidates through the deterministic parser.
   item.result = parseTranscript(item.text, item.section, item.material);
+  if (item.result.parsed.optionalAddOn && item.optionalAddOn == null) {
+    item.optionalAddOn = true;
+    item.includeInTakeoff = false;
+  }
   if (isCorrectionUtterance(item.text)) {
     item.result.status = "needs_review";
     item.result.requiresReview = true;
@@ -32,6 +37,7 @@ export function recalculateBatchItem(item) {
   }
   if (!item.result.section && item.area === item.section) item.area = null;
   item.section = item.result.section;
+  retainDictationMetadata(item);
   return item;
 }
 
@@ -80,7 +86,7 @@ function correctionSpec(text, section) {
     .replace(/\b(?:please|use|instead|to|for|the|count|bay count)\b/g, " ")
     .trim().replace(/^[,;:!.\s]+|[,;:!.\s]+$/g, "");
   if (!fields.length && new RegExp(`^${NUMBER}$`).test(cleaned)) {
-    if (["exterior walls", "basement exterior", "party walls"].includes(section)) fields.push({ field: "bays", value: Number(cleaned) });
+    if (["exterior walls", "basement exterior", "party walls", "garage walls"].includes(section)) fields.push({ field: "bays", value: Number(cleaned) });
     if (section === "band joists") fields.push({ field: "measurements", value: Number(cleaned) });
   }
   if (fields.length !== 1) return null;
@@ -258,7 +264,7 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
       cursor = event.start;
     } else if (event.type === "section") {
       const nextSection = event.contextualWallArea
-        ? (["exterior walls", "basement exterior", "party walls"].includes(section) ? section : null)
+        ? (["exterior walls", "basement exterior", "party walls", "garage walls"].includes(section) ? section : null)
         : event.section;
       const nextArea = event.area || (section === nextSection ? area : nextSection);
       const startsNewWall = pending?.result.parsed.bays != null &&
@@ -294,7 +300,7 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
   const expanded = [];
   for (const item of batch.items) {
     const pairs = item.result.parsed.dimensionPairs;
-    const rectangleSection = !["exterior walls", "basement exterior", "party walls"].includes(item.section);
+    const rectangleSection = !["exterior walls", "basement exterior", "party walls", "garage walls"].includes(item.section);
     if (!pairs?.length || !rectangleSection) {
       expanded.push(item);
       continue;

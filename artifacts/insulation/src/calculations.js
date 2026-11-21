@@ -1,3 +1,5 @@
+import { isIncludedInTakeoff } from "./takeoffOptions.js";
+
 export const WALL_MULTIPLIERS = Object.freeze({
   8: Object.freeze({ 16: 10, 24: 16 }),
   9: Object.freeze({ 16: 11, 24: 18 }),
@@ -80,12 +82,12 @@ export function takeoffTotals(entries = []) {
   let sprinklerArea = 0;
   let blownArea = 0;
   for (const entry of entries) {
-    if (entry.status !== "calculated" || entry.requiresReview) continue;
+    if (entry.status !== "calculated" || entry.requiresReview || !isIncludedInTakeoff(entry)) continue;
     const parsed = entry.parsed || {};
     const section = String(entry.section || "").trim().toLowerCase();
     const area = finiteNumber(parsed.area ?? parsed.squareFeet ?? 0, "Measured area");
     if (!["caulk", "foam", "baffles"].includes(section)) totalMeasuredArea += area;
-    if (["exterior walls", "basement exterior", "party walls"].includes(section)) wallSF += area;
+    if (["exterior walls", "basement exterior", "party walls", "garage walls"].includes(section)) wallSF += area;
     if (isExteriorWallMeasurement(entry)) exteriorWallSF += area;
     if (section === "attic") {
       atticSF += area;

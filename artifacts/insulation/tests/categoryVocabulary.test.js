@@ -30,7 +30,7 @@ const transcript = parts.map(p => p.sourceText).join(" ");
 const data = () => ({jobNumber:null,events:structuredClone(parts)});
 
 test("all existing categories have a shared vocabulary with recognized aliases", () => {
-  assert.equal(CATEGORY_VOCABULARY.length,12);
+  assert.equal(CATEGORY_VOCABULARY.length,15);
   for (const category of CATEGORY_VOCABULARY) {
     assert.ok(CATEGORY_ALIAS_GUIDANCE.includes(category.section));
     for (const alias of category.aliases) assert.equal(detectSection(alias),category.section,alias);

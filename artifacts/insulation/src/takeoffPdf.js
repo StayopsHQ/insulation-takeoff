@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { resolveFormRow, TAKEOFF_FORM_ROWS } from "./takeoffFormRows.js";
 import { takeoffTotals } from "./calculations.js";
+import { isIncludedInTakeoff } from "./takeoffOptions.js";
 
 
 function asNumber(value) {
@@ -52,6 +53,7 @@ function formatQuantity(entry) {
 }
 
 export function prepareTakeoffFormData({ job = {}, entries = [], date = new Date() } = {}) {
+  entries = entries.filter(isIncludedInTakeoff);
   return {
     totals: takeoffTotals(entries),
     headers: {
@@ -113,6 +115,7 @@ function writeHeader(page, font, headers, topOffset = 0) {
 }
 
 export function prepareOriginalFormRows(entries) {
+  entries = entries.filter(isIncludedInTakeoff);
   const totals = takeoffTotals(entries);
   const derived = [
     { section: "baffles", id: "batt-baffles", quantity: totals.bafflesLF, unit: "LF",
@@ -193,8 +196,8 @@ export async function createCompletedTakeoffPdf(templateBytes, options = {}) {
 
   // Category totals in unused space BELOW the original tables on page two.
   // Never reuse the printed Book/Contract/Discount price cells or add pages.
-  const confirmed = options.entries.filter(entry => entry.status === "calculated" && !entry.requiresReview);
-  if (confirmed.some(entry => ["exterior walls", "basement exterior", "party walls"].includes(entry.section))) {
+  const confirmed = options.entries.filter(entry => isIncludedInTakeoff(entry) && entry.status === "calculated" && !entry.requiresReview);
+  if (confirmed.some(entry => ["exterior walls", "basement exterior", "party walls", "garage walls"].includes(entry.section))) {
     drawTopText(secondPage, font, `Wall square footage: ${displayNumber(data.totals.wallSF)} SF (excludes attics)`, 35, 490, 530, 9);
   }
   if (confirmed.some(entry => entry.section === "attic")) {

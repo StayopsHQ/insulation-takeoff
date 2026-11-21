@@ -44,6 +44,8 @@ p { line-height: 1.5; }
 label { display: block; font-weight: 650; margin: 14px 0; }
 input, textarea, select { display: block; width: 100%; padding: 12px; border: 1px solid #d6dfeb; border-radius: 10px; margin-top: 6px; background: white; color: #102b4c; }
 textarea { resize: vertical; }
+.addon-choice { display: flex; align-items: center; gap: 12px; min-height: 44px; }
+.addon-choice input[type="checkbox"] { display: inline-block; flex: 0 0 24px; width: 24px; height: 24px; padding: 0; margin: 0; accent-color: #102f55; }
 .job-list { display: grid; gap: 10px; }
 .job-card { display: flex; flex-direction: column; justify-content: flex-start; align-items: flex-start; text-align: left; padding: 17px; gap: 5px; width: 100%; font-size: 18px; font-weight: 650; background: white; color: #102b4c; border: 1px solid #dfe5ec; border-bottom: 3px solid #c51f39; box-shadow: 0 4px 13px #102b4c10; }
 .hint, .entry small { color: #6d7285; }

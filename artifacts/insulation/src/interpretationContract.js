@@ -1,6 +1,6 @@
 // Shared wire contract: extracted inputs only. Calculated outputs are forbidden.
 export const INTERPRETATION_MODEL = "gpt-6-luna";
-export const SECTIONS = ["exterior walls", "basement exterior", "party walls", "attic", "slopes", "band joists", "batt ceilings", "garage ceiling", "baffles", "sill", "caulk", "foam"];
+export const SECTIONS = ["exterior walls", "basement exterior", "party walls", "attic", "slopes", "band joists", "batt ceilings", "garage ceiling", "garage walls", "cathedral ceiling", "flat roof", "baffles", "sill", "caulk", "foam"];
 const nullableNumber = { type: ["number", "null"], minimum: 0, maximum: 100000 };
 const nullableString = { type: ["string", "null"], maxLength: 200 };
 const object = properties => ({ type: "object", additionalProperties: false, properties, required: Object.keys(properties) });

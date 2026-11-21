@@ -26,7 +26,7 @@ export function renderTakeoffTotals(entries, complete = true) {
       <dt>Foam</dt><dd data-total="foam">${caulkValue(totals.foamUnits, "units")}</dd>
     </dl>
     <small>Derived quantities apply only to relevant measurements.
-      Wall square footage includes exterior, basement exterior and party walls only. Attics are separate; ceilings, slopes and band joists are not wall area.
+      Wall square footage includes exterior, basement exterior, party and garage walls only. Attics are separate; roofs, ceilings, slopes and band joists are not wall area. Unselected add-ons are excluded.
       ${applicable.hasCaulkSource ? "Caulk tubes = total exterior wall SF ÷ 50. Basement exterior walls, band joists, unfinished areas and all other sections are excluded. Foam = 25% of caulk tubes." : ""}
       ${applicable.hasAttic ? "Baffles sum the first attic dimensions. Sprinkler/blown allocations are already included in attic area." : ""}</small>
   </section>`;

@@ -36,6 +36,9 @@ export function resolveFormRow(entry) {
   const choices = formRowChoices(entry);
   const id = entry.parsed?.formMaterialId;
   if (id) return choices.find(row => row.id === id) || null;
+  // These spoken surfaces have no dedicated printed group. Preserve the
+  // category and require the user's exact row choice, never guess a mapping.
+  if (["cathedral ceiling","flat roof","garage walls"].includes(entry.section)) return null;
   if (choices.length === 1) return choices[0];
   const material = entry.parsed?.material;
   if (!material) return null;

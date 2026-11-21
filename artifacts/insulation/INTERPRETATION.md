@@ -87,7 +87,56 @@ order. Source order, item ownership, explicit corrections and deterministic
 calculations remain authoritative. These aliases are an expandable vocabulary,
 not automatic model training or silent learning from unconfirmed guesses.
 
+Greg's examples also cover `banjoist`, `bats` as a batts material note (never an
+invented R-value/product), and `on centers` / `in the center` spacing. Explicit
+wall inputs can carry to the next measurement only within the same reliable
+area; retained inputs are shown in review with their preceding-item provenance.
+"Going back to 16 now" is forward spacing, not a retroactive correction.
+`Joisen` is another contextual Band Joists pronunciation. Counts can precede
+`joists`/`joisen`; reliable perimeter or Band Joists context establishes the
+category, but a piece count still requires lengths before calculation. Ordinary
+floor/ceiling joists stay ambiguous. Rectangular dimensions in band context
+require a length/footprint clarification, never an inferred perimeter.
+
+In a reliable wall-bay context, "another 7 of them" (or Greg's "another 7 bats")
+is a new seven-bay wall group, not batt insulation or a replacement count.
+The owner-confirmed second-floor example uses 2x4, 24 OC and 8-foot height on
+the new group, giving 112 SF. That confirmation does not supply spacing for
+the preceding 12-bay group. Regression fixtures keep new-group spacing explicit
+and also verify a standalone continuation cannot invent missing spacing.
+An unexplained `37`, the ambiguous `25 ... 24 on centers ... got 7 of them`, and
+`basement's all unfinished ... just 60 by 9` must stay locally unresolved, never
+become inferred exterior-wall/caulk area. Walking filler does not start rows.
+
+Access notes are derived from exact original transcript offsets and retained
+on their relevant attic in review, through local edits, and in the confirmed
+measurement payload. They do not change attic area or create an access category.
+Quoted-fragment fixtures assemble Greg's supplied wording with synthetic complete
+measurements; they are not a recording of his full sample or proof of live-model
+accuracy. All provider responses in tests are mocked.
+
 ## Verification scope
+
+The second Greg fixture preserves the supplied counting/restart fragments and
+60-OC / foot-unit spacing literally. Floor ordinals are area metadata, not
+measurement numbers. A rim-joist piece count requires lengths before applying
+the existing rule; it is not automatically a linear-foot measurement.
+
+Cathedral ceiling, flat roof and garage walls are distinct sections. Roof and
+ceiling rectangles use the existing length × width calculation with no invented
+slope factor; they are not attic or wall area. Garage walls use the existing
+wall rules only with confirmed inputs, and are not implicitly exterior caulk
+area. These new sections have no dedicated group in the original PDF: the user
+must select the exact printed material row; no mapping or material is inferred.
+
+Garage-ceiling measurements described as an add-on remain recorded and editable,
+but default to excluded from main totals and the original PDF. The explicit
+review checkbox selects inclusion; the choice persists with the measurement and
+can also be changed on the saved entry. Other garage-ceiling workflows retain
+their existing behavior unless the recording actually marks an add-on.
+The second fixture contains only supplied fragments, not an invented complete
+transcript. Separate synthetic cases exercise complete walls and optional
+garage-ceiling dimensions without attributing those values to Greg.
 
 Tests mock the provider, never make paid calls. Independent model-shaped fixtures
 exercise the adapter and actual main.js recording/review/confirmation handlers.

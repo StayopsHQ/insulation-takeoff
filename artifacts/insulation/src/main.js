@@ -310,7 +310,7 @@ function renderJob() {
           <label>Section
             <select id="sectionSelect">
               <option value="">Choose section…</option>
-              ${["exterior walls","basement exterior","party walls","band joists","attic","batt ceilings","slopes","garage ceiling","sill","caulk","foam"].map(name => `<option value="${name}" ${state.section === name ? "selected" : ""}>${name}</option>`).join("")}
+              ${["exterior walls","basement exterior","party walls","band joists","attic","batt ceilings","slopes","garage ceiling","garage walls","cathedral ceiling","flat roof","sill","caulk","foam"].map(name => `<option value="${name}" ${state.section === name ? "selected" : ""}>${name}</option>`).join("")}
             </select>
           </label>
         </details>
@@ -410,6 +410,9 @@ function renderJob() {
   );
   document.querySelectorAll("[data-form-material]").forEach(node =>
     node.addEventListener("change", () => saveFormMaterial(node.dataset.formMaterial, node.value))
+  );
+  document.querySelectorAll("[data-saved-addon]").forEach(node =>
+    node.addEventListener("change", () => saveAddOnInclusion(node.dataset.savedAddon, node.checked))
   );
   document.querySelectorAll("[data-sprinkler-form-material]").forEach(node =>
     node.addEventListener("change", () => saveFormMaterial(node.dataset.sprinklerFormMaterial, node.value, true))
@@ -565,6 +568,7 @@ function renderEntries() {
       <div class="entry-head"><strong>${escapeHtml(entry.section || "Unassigned")}${parsed.material ? ` · ${escapeHtml(parsed.material)}` : ""}</strong><span class="pill ${calculated ? "good" : "review"}">${calculated ? "Added" : "Needs attention"}</span></div>
       <p>${escapeHtml(entry.rawTranscript || entry.message || "")}</p>
       ${renderInterpretedFields(parsed)}
+      ${parsed.optionalAddOn ? `<label class="addon-choice"><input type="checkbox" data-saved-addon="${id}"${parsed.includeInTakeoff ? " checked" : ""}> Include garage ceiling add-on in totals and original form</label><small>${parsed.includeInTakeoff ? "Optional add-on included." : "Optional add-on excluded; measurement retained."}</small>` : ""}
       ${quantity != null ? `<p class="quantity">${parsed.manualQuantity != null ? "Form quantity (manual): " : ""}${escapeHtml(quantity)} ${escapeHtml(unit)}</p>` : ""}
       ${parsed.sprinklerInsulation != null ? `<small>Sprinkler insulation: ${escapeHtml(parsed.sprinklerInsulation)} sq ft · Blown: ${escapeHtml(parsed.blownInsulation)} sq ft</small>` : ""}
       ${!calculated && entry.message ? `<small class="entry-message">${escapeHtml(entry.message)}</small>` : ""}
@@ -723,6 +727,9 @@ async function editEntry(id) {
   if (entry.parsed?.formMaterialId && formRowChoices(parsed).some(row => row.id === entry.parsed.formMaterialId)) {
     parsed.parsed.formMaterialId = entry.parsed.formMaterialId;
   }
+  if (entry.parsed?.optionalAddOn) Object.assign(parsed.parsed, {
+    optionalAddOn:true, includeInTakeoff:entry.parsed.includeInTakeoff === true
+  });
   if (entry.parsed?.originalVoiceTranscript) {
     Object.assign(parsed.parsed, {
       originalVoiceTranscript: entry.parsed.originalVoiceTranscript,
@@ -815,6 +822,18 @@ async function saveFormMaterial(id, materialId, sprinkler = false) {
     renderJob();
     setMessage("Original form material selection saved. Calculated quantity is unchanged.");
   } catch (error) { setMessage(error.message, "error"); }
+}
+
+async function saveAddOnInclusion(id, include) {
+  if (state.busy || state.voiceBusy || state.voiceRecording || state.voicePaused) return;
+  const entry = state.entries.find(item => item.id === id);
+  if (!entry?.parsed?.optionalAddOn) return;
+  try {
+    const result = await api.updateMeasurement(id, {parsed:{...entry.parsed,includeInTakeoff:include === true}});
+    state.entries = state.entries.map(item => item.id === id ? result.measurement : item);
+    renderJob();
+    setMessage(include ? "Garage ceiling add-on included." : "Garage ceiling add-on excluded; measurement retained.");
+  } catch (error) { renderJob(); setMessage(error.message, "error"); }
 }
 
 async function shareJob() {
@@ -1279,8 +1298,20 @@ function renderBatchReview() {
   container.innerHTML = renderVoiceBatchReview(state.voiceBatch);
   document.querySelectorAll("[data-batch-edit]").forEach(node => node.addEventListener("change", () => editBatchItem(node.dataset.batchEdit, { text: node.value })));
   document.querySelectorAll("[data-batch-section]").forEach(node => node.addEventListener("change", () => editBatchItem(node.dataset.batchSection, { section: node.value, replaceSection: true })));
+  document.querySelectorAll("[data-batch-addon]").forEach(node => node.addEventListener("change", () => setBatchAddOn(node.dataset.batchAddon, node.checked)));
   document.querySelectorAll("[data-batch-resolve]").forEach(node => node.addEventListener("click", () => resolveBatchIssue(node.dataset.batchResolve)));
   document.querySelectorAll("[data-batch-ignore]").forEach(node => node.addEventListener("click", () => resolveBatchIssue(node.dataset.batchIgnore, true)));
+}
+
+function setBatchAddOn(id, include) {
+  if (state.busy || state.voiceReviewProcessed) return;
+  const item = state.voiceBatch?.items.find(item => item.id === id);
+  if (!item?.optionalAddOn || item.saved) return;
+  item.includeInTakeoff = include === true;
+  Object.assign(item.result.parsed,{optionalAddOn:true,includeInTakeoff:item.includeInTakeoff});
+  persistVoiceDraft();
+  renderBatchReview();
+  updateRecordingControls();
 }
 
 function editBatchItem(id, changes) {

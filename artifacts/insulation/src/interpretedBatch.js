@@ -4,9 +4,10 @@ import { findVoiceSectionMentions } from "./voiceBoundaries.js";
 import { isBareSectionAnnouncement, removeBareAnnouncements } from "./reviewAnnouncements.js";
 import { splitCollapsedInlineCorrections } from "./inlineCorrectionEvents.js";
 import { contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
+import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, reliableWallContext, unfinishedBasementAmbiguity, spokenWallFields, wallBayContinuation } from "./dictationContext.js";
 
-const wallSections = ["exterior walls", "basement exterior", "party walls"];
-const numberTokens = text => (normalizeNumbers(text).match(/\d+(?:\.\d+)?/g) || []).map(Number);
+const wallSections = ["exterior walls", "basement exterior", "party walls", "garage walls"];
+const numberTokens = text => (normalizeNumbers(text).replace(/\b\d+(?:st|nd|rd|th)\b/gi, "").match(/\d+(?:\.\d+)?/g) || []).map(Number);
 
 export function measurementText(section, f) {
   const words = [section || ""];
@@ -19,11 +20,22 @@ export function measurementText(section, f) {
   if (f.lengths.length) words.push(f.lengths.join(" and "));
   if (f.slopeFactor != null) words.push(f.slopeFactor === 1 ? "no factor" : `with a ${f.slopeFactor} factor`);
   if (f.sprinklers != null) words.push(f.sprinklers ? "with sprinklers" : "no sprinklers");
-  if (f.quantity != null) words.push(`${f.quantity} baffles`);
+  if (f.quantity != null) words.push(`${f.quantity} ${section === "baffles" ? "baffles" : "count"}`);
   return words.join(" ");
 }
 
-function fieldProblem(event, source, previousSection = null) {
+function measurementResult(text, section, fields, material, problem) {
+  if (!problem) return parseTranscript(text, section, material);
+  // Retain extracted inputs for editing, but do not calculate ungrounded ones.
+  return {
+    rawTranscript: text, normalizedTranscript: normalizeNumbers(text), section,
+    status: "needs_review", requiresReview: true, message: problem,
+    parsed: { ...(material ? {material} : {}),
+      ...Object.fromEntries(Object.entries(fields).filter(([,v]) => v != null && (!Array.isArray(v) || v.length))) }
+  };
+}
+
+function fieldProblem(event, source, previousSection = null, inherited = {}) {
   const f = event.fields;
   const ambiguous = contextualCategoryMentions(source, explicitCategoryMentions(source), previousSection).find(m => m.ambiguousCategory);
   if (ambiguous) return ambiguous.reason;
@@ -32,7 +44,10 @@ function fieldProblem(event, source, previousSection = null) {
   const values = [f.bays, f.spacing, f.height, f.length, f.width, f.quantity, ...f.lengths,
     ...(f.framing ? f.framing.split("x").map(Number) : []),
     ...(f.material ? numberTokens(f.material) : [])].filter(v => v != null);
-  if (values.some(value => !numbers.includes(value))) return "An extracted value is not supported by this item's original words. Check this item.";
+  const inheritedValues = Object.values(inherited).flatMap(({value}) => typeof value === "string" ? value.split("x").map(Number) : [value]);
+  const localOnly = [f.bays, f.length, f.width, f.quantity, ...f.lengths, ...(f.material ? numberTokens(f.material) : [])].filter(v => v != null);
+  if (localOnly.some(value => !numbers.includes(value)) ||
+      values.some(value => !numbers.includes(value) && !inheritedValues.includes(value))) return "An extracted value is not supported by this item's original words. Check this item.";
   if (event.kind === "measurement") {
     const extracted = [...values, ...(f.slopeFactor == null ? [] : [f.slopeFactor])];
     if (numbers.some(value => !extracted.includes(value))) return "Some spoken numbers are missing from this measurement's extracted inputs. Review this item.";
@@ -62,18 +77,20 @@ function fieldProblem(event, source, previousSection = null) {
 export function interpretedVoiceBatch(transcript, data, material = null, usage = null) {
   validateShape(data);
   data = splitCollapsedInlineCorrections(data);
+  data = {...data, events:data.events.map(spokenWallFields)};
   validateShape(data);
   const batch = { sourceText: transcript, boundaryVersion: 2, interpreter: "gpt", items: [], issues: [], metadata: {}, usage };
   const jobs = [...transcript.matchAll(/\b(?:start\s+)?job\s*(?:number\s*|#\s*)?(\d+)\b/ig)].map(m => m[1]);
   batch.metadata = { jobNumbers: [...new Set(jobs)], ...(jobs.length === 1 ? { jobNumber: jobs[0] } : {}) };
   if (data.jobNumber && !jobs.includes(data.jobNumber)) throw new Error("Unverified job metadata.");
   let cursor = 0;
+  let previousEventEnd = 0;
   const seen = new Set();
   const addIssue = (event, reason, ids = []) => batch.issues.push({
     id: `issue-${batch.issues.length}`, text: event.sourceText, reason,
     section: event.section, candidateIds: ids, resolved: false
   });
-  for (const event of data.events) {
+  for (let event of data.events) {
     const start = transcript.indexOf(event.sourceText, cursor);
     if (start < 0 || !event.id || seen.has(event.id)) throw new Error("Invalid event source, order, or ID.");
     cursor = start + event.sourceText.length;
@@ -82,7 +99,22 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       (batch.ignoredAnnouncements ||= []).push(event.sourceText);
       continue;
     }
-    let problem = fieldProblem(event, event.sourceText, batch.items.at(-1)?.section);
+    const previous = batch.items.at(-1);
+    const gap = transcript.slice(previousEventEnd, start);
+    const continuation = previous?.contextIssueCount === batch.issues.length
+      ? wallBayContinuation(event,previous,gap) : {event,matched:false};
+    event = continuation.event;
+    const inherited = previous?.contextIssueCount === batch.issues.length ? inheritedWallInputs(event, previous, gap) : {};
+    const bayReference = previous?.contextIssueCount === batch.issues.length &&
+      previous.fields?.bays != null &&
+      (reliableWallContext(event, previous, gap) ||
+        previous.section === event.section && (previous.area || previous.section) === (event.area || event.section) &&
+        /^Spacing .*unsupported/.test(previous.result.message) &&
+        /\b(?:bays?|walls?[\s\S]*\d+\s+of\s+them)\b/i.test(normalizeNumbers(previous.originalText)) &&
+        !/\d/.test(normalizeNumbers(gap)) && !findVoiceSectionMentions(gap).length);
+    const contextProblem = dictationEvidenceProblem(event, transcript.slice(0, start), inherited, bayReference);
+    let problem = contextProblem || fieldProblem(event, event.sourceText, previous?.section, inherited);
+    previousEventEnd = cursor;
     if (event.kind === "clarification") {
       addIssue(event, event.clarification || "Clarify this part of the recording.");
       continue;
@@ -114,7 +146,7 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       const fields = { ...target.fields, ...Object.fromEntries(changed) };
       target.fields = fields;
       target.text = measurementText(target.section, fields);
-      target.result = parseTranscript(target.text, target.section, fields.material || target.material);
+      target.result = measurementResult(target.text, target.section, fields, fields.material || target.material, target.validationMessage);
       if (target.validationMessage) {
         target.result.status = "needs_review";
         target.result.requiresReview = true;
@@ -124,13 +156,16 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       continue;
     }
     if (event.targetId) throw new Error("A measurement cannot overwrite a target.");
-    const text = measurementText(event.section, event.fields);
+    const section = unfinishedBasementAmbiguity(event.sourceText, transcript.slice(0, start)) ? null : event.section;
+    const text = measurementText(section, event.fields);
+    const validationMessage = problem || event.clarification || (!section ? "Choose the section for this measurement." : null);
     const item = {
-      id: event.id, section: event.section, area: event.area, fields: event.fields,
+      id: event.id, section, area: event.area, fields: event.fields, inheritedInputs: inherited, contextIssueCount: batch.issues.length,
+      bayContinuation:continuation.matched,
       material: event.fields.material || material, text, originalText: event.sourceText,
-      corrections: [], saved: false, result: parseTranscript(text, event.section, event.fields.material || material)
+      corrections: [], saved: false, result: measurementResult(text, section, event.fields, event.fields.material || material, validationMessage)
     };
-    if (problem || event.clarification || !event.section) {
+    if (problem || event.clarification || !section) {
       item.validationMessage = problem || event.clarification || "Choose the section for this measurement.";
       item.result.status = "needs_review";
       item.result.requiresReview = true;
@@ -145,5 +180,6 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
   if (/\d/.test(normalizeNumbers(consumed))) {
     addIssue({ sourceText: consumed.trim(), section: null }, "Some numeric speech was not assigned. Review these words before confirming.");
   }
+  attachAtticAccessNotes(batch, transcript, data.events);
   return removeBareAnnouncements(batch);
 }
