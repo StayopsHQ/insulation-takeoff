@@ -15,7 +15,9 @@ export function splitCollapsedInlineCorrections(data) {
     if (local.issues.length || local.items.length < 2 ||
         !local.items.some(item => item.corrections.length) ||
         local.items.some(item => item.corrections.some(c => c.field !== "height") ||
-          item.result.status !== "calculated" && !/^Spacing \d+(?:\.\d+)? inches on center is unsupported/.test(item.result.message))) return [event];
+          item.result.status !== "calculated" &&
+          !(item.section==null && item.result.parsed.unclassifiedArea!=null && item.result.parsed.dimensionPairs?.length===1) &&
+          !/^Spacing \d+(?:\.\d+)? inches on center is unsupported/.test(item.result.message))) return [event];
     const result = [];
     for (const [index, item] of local.items.entries()) {
       const parsed = parseTranscript(item.originalText, item.section).parsed;

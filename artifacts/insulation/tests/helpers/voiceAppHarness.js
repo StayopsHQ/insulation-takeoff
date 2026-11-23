@@ -10,7 +10,7 @@ import * as batch from "../../src/voiceBatch.js";
 import { renderVoiceBatchReview } from "../../src/voiceBatchView.js";
 import { renderTakeoffTotals } from "../../src/takeoffTotalsView.js";
 import { formRowChoices, resolveFormRow } from "../../src/takeoffFormRows.js";
-import { interpretedVoiceBatch } from "../../src/interpretedBatch.js";
+import { interpretedVoiceBatch, refreshInterpretedReview } from "../../src/interpretedBatch.js";
 
 // Exercises actual main.js click handlers without network, microphone, Apple SDK
 // or real storage. This is not a substitute for an iPhone hardware test.
@@ -98,7 +98,7 @@ export async function voiceAppHarness(available = true, {
     }
   };
   context = vm.createContext({
-    ...parser, ...session, ...native, ...batch, interpretedVoiceBatch, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
+    ...parser, ...session, ...native, ...batch, interpretedVoiceBatch, refreshInterpretedReview, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
     createBrowserVoiceRecorder: options => createBrowserVoiceRecorder({
       ...options,
       mediaDevices: browserCaptureSupported ? mediaDevices : {},

@@ -75,6 +75,17 @@ to fit an original printed cell. The user prohibited changing the PDF format.
 text to satisfy a short display field. Validate bounded payloads explicitly,
 and summarize only the printed representation, not the stored measurements.
 
+Review rule updates should locally recheck eligible untouched, unsaved cached
+interpretations without another paid request. Never rewrite saved entries,
+manual edits or resolved choices during this recheck.
+
+**Why:** A browser draft can outlive a preview rebuild; fixing only new model
+responses would leave Greg looking at the same incorrect cached review.
+
+**How to apply:** Preserve the original transcript and spoken corrections.
+Rebuild only when original source offsets and correction targets are verified;
+otherwise leave the editable draft intact rather than guessing.
+
 Greg's access statements ("not accessible", "inaccessible") are notes on the
 relevant attic, not measurement categories or reasons to invent zero area.
 An unfinished-basement description alone does not establish exterior walls.

@@ -53,9 +53,10 @@ test("Greg's banjoist, bats-ceilings, two by four and all three spacing phrases 
 
 test("Greg-style continuous flow retains known wall inputs, forward spacing, distinct attics and local ambiguity", () => {
   const batch = interpretedVoiceBatch(source,data());
-  assert.equal(batch.items.length,9);
-  assert.equal(batch.issues.length,1);
+  assert.equal(batch.items.length,10);
+  assert.equal(batch.issues.length,0);
   const byId = Object.fromEntries(batch.items.map(i=>[i.id,i]));
+  assert.match(byId.unclear.result.message,/What does 25 refer to/,"uncertainty stays on its own editable row");
   assert.match(byId.initial.result.message,/bay count.*spacing/);
   assert.equal(byId.initial.result.parsed.squareFeet,undefined);
   assert.deepEqual([byId.wall.result.parsed.squareFeet,byId.wall2.result.parsed.squareFeet,byId.wall3.result.parsed.squareFeet],[360,180,88]);

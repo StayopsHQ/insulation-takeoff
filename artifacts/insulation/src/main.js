@@ -9,7 +9,7 @@ import { createCompletedTakeoffPdf } from "./takeoffPdf.js";
 import { parseVoiceBatch, recalculateBatchItem, changeBatchSection, batchReadyItems, upgradeVoiceBatch } from "./voiceBatch.js";
 import { renderVoiceBatchReview } from "./voiceBatchView.js";
 import { renderTakeoffTotals } from "./takeoffTotalsView.js";
-import { interpretedVoiceBatch } from "./interpretedBatch.js";
+import { interpretedVoiceBatch, refreshInterpretedReview } from "./interpretedBatch.js";
 import { formRowChoices, resolveFormRow } from "./takeoffFormRows.js";
 
 const app = document.querySelector("#app");
@@ -510,6 +510,7 @@ function restoreVoiceDraft(jobId) {
     state.voiceBatch = saved.voiceBatch?.sourceText === state.voiceReviewText ? saved.voiceBatch : null;
     if (!state.voiceReviewProcessed) {
       state.voiceBatch = upgradeVoiceBatch(state.voiceBatch, state.voiceContext?.section || state.section, state.material);
+      state.voiceBatch = refreshInterpretedReview(state.voiceBatch, state.voiceContext?.material || state.material);
       if (state.voiceBatch?.items.length && state.voiceBatch.items.every(item => item.saved) &&
           state.voiceBatch.issues.every(issue => issue.resolved)) state.voiceReviewProcessed = true;
     }
@@ -1285,6 +1286,8 @@ async function processVoiceReview() {
     await interpretVoiceReview(attempts > 0);
   } else if (state.voiceBatch.validationBlocked) {
     await interpretVoiceReview(true);
+  } else {
+    state.voiceBatch=refreshInterpretedReview(state.voiceBatch,context.material || state.material);
   }
   persistVoiceDraft();
   renderBatchReview();

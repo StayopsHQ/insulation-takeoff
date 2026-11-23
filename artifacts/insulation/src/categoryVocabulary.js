@@ -1,5 +1,10 @@
 // One vocabulary for the local parser, boundary detector and GPT instructions.
 // Aliases identify inputs only; they never supply dimensions or formulas.
+export function isUnclassifiedUnfinishedArea(source, area = "") {
+  return /\bunfinished\s+(?:area|space|portion)\b/i.test(`${source} ${area}`) &&
+    !/\b(?:walls?|bays?|ceilings?|attics?|roofs?|slopes?)\b/i.test(source);
+}
+
 export const CATEGORY_VOCABULARY = [
   { section: "basement exterior", aliases: ["basement exterior walls", "exterior basement", "basement outside walls", "bsmt ext walls"],
     pattern: /\b(?:(?:basement|bsmt)\s+(?:exterior|external|outside|ext\.?)|exterior\s+(?:basement|bsmt))(?:\s+walls?)?\b/i },

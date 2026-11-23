@@ -1,15 +1,17 @@
-import { validateShape } from "./interpretationContract.js";
+import { validateShape, INPUT_FIELDS } from "./interpretationContract.js";
 import { normalizeNumbers, parseTranscript } from "./parser.js";
 import { findVoiceSectionMentions } from "./voiceBoundaries.js";
 import { isBareSectionAnnouncement, removeBareAnnouncements } from "./reviewAnnouncements.js";
 import { splitCollapsedInlineCorrections } from "./inlineCorrectionEvents.js";
-import { contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
-import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, reliableWallContext, selectWallContext, unfinishedBasementAmbiguity, spokenWallFields } from "./dictationContext.js";
+import { contextualCategoryMentions, explicitCategoryMentions, isUnclassifiedUnfinishedArea } from "./categoryVocabulary.js";
+import { rectangleArea } from "./calculations.js";
+import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, reliableWallContext, selectWallContext, unfinishedBasementAmbiguity, spokenWallFields, spokenCountFields } from "./dictationContext.js";
 import { incidentalCountingSpans, maskCountingSpeech, isIncidentalCountingEvent, correctedBaySource, correctBayFalseStart, normalizedMeasurementSource, measurementRestartSpans } from "./countingSpeech.js";
 import { recordingLabels, isRecordingLabelEvent } from "./dictationMetadata.js";
 import { splitWallFlowEvents } from "./wallFlowEvents.js";
 
 const wallSections = ["exterior walls", "basement exterior", "party walls", "garage walls"];
+const REVIEW_RULES_VERSION=3;
 const numberTokens = text => (normalizedMeasurementSource(maskCountingSpeech(text,
   [...incidentalCountingSpans(text),...recordingLabels(text).spans]))
   .replace(/\b\d+(?:st|nd|rd|th)\b/gi, "").match(/\d+(?:\.\d+)?/g) || []).map(Number);
@@ -42,6 +44,10 @@ function measurementResult(text, section, fields, material, problem) {
 
 function fieldProblem(event, source, previousSection = null, inherited = {}) {
   const f = event.fields;
+  if(wallSections.includes(event.section)) {
+    const spacings=[...normalizedMeasurementSource(source).matchAll(/\b(\d+(?:\.\d+)?)\s*(?:ft\s*)?oc\b/g)];
+    if(new Set(spacings.map(m=>m[1])).size>1) return "Conflicting wall spacing remains in this item. Choose the spacing for this measurement.";
+  }
   const ambiguous = contextualCategoryMentions(source, explicitCategoryMentions(source), previousSection).find(m => m.ambiguousCategory);
   if (ambiguous) return ambiguous.reason;
   const numbers = numberTokens(source);
@@ -84,9 +90,9 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
   validateShape(data);
   data = splitWallFlowEvents(data);
   data = splitCollapsedInlineCorrections(data);
-  data = {...data, events:data.events.map(spokenWallFields)};
+  data = {...data, events:data.events.map(spokenWallFields).map(spokenCountFields)};
   validateShape(data);
-  const batch = { sourceText: transcript, boundaryVersion: 2, interpreter: "gpt", items: [], issues: [], metadata: {}, usage };
+  const batch = { sourceText: transcript, boundaryVersion: 2, reviewRulesVersion:REVIEW_RULES_VERSION, interpreter: "gpt", items: [], issues: [], metadata: {}, usage };
   const jobs = [...transcript.matchAll(/\b(?:start\s+)?job\s*(?:number\s*|#\s*)?(\d+)\b/ig)].map(m => m[1]);
   batch.metadata = { jobNumbers: [...new Set(jobs)], ...(jobs.length === 1 ? { jobNumber: jobs[0] } : {}) };
   const recording = recordingLabels(transcript);
@@ -119,10 +125,25 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       (batch.ignoredAnnouncements ||= []).push(event.sourceText);
       continue;
     }
+    const recoverWall = wallSections.includes(event.section) &&
+      ["clarification","measurement"].includes(event.kind) &&
+      !/\?|\b(?:maybe|perhaps|possibly|unclear|not\s+sure|or|actually|correction|make\s+that|i\s+mean)\b/i.test(event.sourceText) &&
+      (normalizeNumbers(event.sourceText).match(/\b\d+(?:\.\d+)?\s*bays?\b/g)||[]).length===1;
+    // A clarification is still an individually reviewable measurement when
+    // its explicit inputs can be checked; do not let its label erase context.
+    const atticCounts = event.section==="attic" && /\b(?:bays?|batts?|bats)\b/i.test(event.sourceText);
+    const structuredQuestion=atticCounts || event.section==="band joists" && event.fields.quantity!=null ||
+      isUnclassifiedUnfinishedArea(event.sourceText,event.area) ||
+      wallSections.includes(event.section) && ["bays","framing","height","spacing"].some(key=>event.fields[key]!=null);
+    if(recoverWall || event.kind==="clarification" && structuredQuestion) event={...event,kind:"measurement"};
     const {previous,gap} = selectWallContext(event,batch.items,
       maskCountingSpeech(transcript,nonMeasurementSpans).slice(previousEventEnd,start),batch.issues.length);
+    if(previous && reliableWallContext(event,previous,gap)) event={...event,area:previous.area};
     event = correctBayFalseStart(event,previous,previous?.contextIssueCount === batch.issues.length && reliableWallContext(event,previous,gap));
     const inherited = previous?.contextIssueCount === batch.issues.length ? inheritedWallInputs(event, previous, gap) : {};
+    if(Object.keys(inherited).length) {
+      event={...event,fields:{...event.fields,...Object.fromEntries(Object.entries(inherited).map(([key,{value}])=>[key,value]))}};
+    }
     const bayReference = previous?.contextIssueCount === batch.issues.length &&
       previous.fields?.bays != null &&
       (reliableWallContext(event, previous, gap) ||
@@ -132,6 +153,10 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
         !/\d/.test(normalizeNumbers(gap)) && !findVoiceSectionMentions(gap).length);
     const contextProblem = dictationEvidenceProblem({...event,sourceText:correctedBaySource(event.sourceText)}, transcript.slice(0, start), inherited, bayReference);
     let problem = contextProblem || fieldProblem(event, event.sourceText, previous?.section, inherited);
+    if(recoverWall && !problem) {
+      const checked=parseTranscript(measurementText(event.section,event.fields),event.section,event.fields.material || material);
+      if(checked.status==="calculated" && !checked.requiresReview) event={...event,clarification:null};
+    }
     previousEventEnd = cursor;
     if (event.kind === "clarification") {
       addIssue(event, event.clarification || "Clarify this part of the recording.");
@@ -174,7 +199,8 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       continue;
     }
     if (event.targetId) throw new Error("A measurement cannot overwrite a target.");
-    const section = unfinishedBasementAmbiguity(event.sourceText, transcript.slice(0, start)) ? null : event.section;
+    const unclassifiedUnfinished=isUnclassifiedUnfinishedArea(event.sourceText,event.area);
+    const section = unclassifiedUnfinished || unfinishedBasementAmbiguity(event.sourceText, transcript.slice(0, start)) ? null : event.section;
     const text = measurementText(section, event.fields);
     const validationMessage = problem || event.clarification || (!section ? "Choose the section for this measurement." : null);
     const item = {
@@ -187,6 +213,14 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
       item.result.status = "needs_review";
       item.result.requiresReview = true;
       item.result.message = problem || event.clarification || "Choose the section for this measurement.";
+    }
+    if(unclassifiedUnfinished && event.fields.length!=null && event.fields.width!=null) {
+      const pair=[event.fields.length,event.fields.width];
+      const escaped=pair.map(n=>String(n).replace(".","\\."));
+      if(new RegExp(`\\b${escaped[0]}\\s*(?:ft\\s*)?x\\s*${escaped[1]}\\b`).test(normalizeNumbers(event.sourceText))) {
+        item.result.parsed.unclassifiedArea=rectangleArea(pair);
+        item.result.message+=` Spoken dimensions give ${item.result.parsed.unclassifiedArea} SF; this area is not included in confirmed totals.`;
+      }
     }
     batch.items.push(item);
   }
@@ -201,4 +235,56 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
   }
   attachAtticAccessNotes(batch, transcript, data.events);
   return removeBareAnnouncements(batch);
+}
+
+// Recheck untouched, unsaved cached reviews locally after a rules update.
+// No provider request, no new transcription, and no automatic save.
+export function refreshInterpretedReview(batch, material=null) {
+  if(!batch || batch.interpreter!=="gpt" || batch.reviewRulesVersion===REVIEW_RULES_VERSION ||
+      batch.validationBlocked || batch.items.some(i=>i.saved || i.corrections?.some(c=>c.utterance==="Edited during review")) ||
+      batch.issues.some(i=>i.resolved || i.candidateIds?.length)) return batch;
+  const empty=()=>Object.fromEntries(Object.keys(INPUT_FIELDS.properties).map(k=>[k,k==="lengths"?[]:null]));
+  const inputs=parsed=>{
+    const fields=empty();
+    for(const key of Object.keys(fields)) if(parsed?.[key]!=null) fields[key]=parsed[key];
+    if(parsed?.dimensionPairs?.length===1) [fields.length,fields.width]=parsed.dimensionPairs[0];
+    if(parsed?.measurements) fields.lengths=parsed.measurements;
+    return fields;
+  };
+  try {
+    const events=[];
+    let cursor=0, serial=0;
+    for(const item of batch.items) {
+      const start=batch.sourceText.indexOf(item.originalText,cursor);
+      if(start<0) return batch;
+      cursor=start+item.originalText.length;
+      events.push({start,event:{id:item.id,kind:"measurement",section:item.section,area:item.area || null,
+        sourceText:item.originalText,targetId:null,fields:{...empty(),...item.fields},clarification:item.validationMessage || null}});
+      for(const c of item.corrections || []) {
+        const position=batch.sourceText.indexOf(c.utterance,cursor);
+        if(position<0 || !c.previousText || !c.finalText) return batch;
+        const before=inputs(parseTranscript(c.previousText,item.section).parsed);
+        const after=inputs(parseTranscript(c.finalText,item.section).parsed);
+        const fields=empty();
+        for(const key of Object.keys(fields)) if(JSON.stringify(before[key])!==JSON.stringify(after[key])) fields[key]=after[key];
+        events.push({start:position,event:{id:`${item.id.slice(0,50)}-cached-correction-${serial++}`,kind:"correction",
+          section:item.section,area:item.area || null,sourceText:c.utterance,targetId:item.id,fields,clarification:null}});
+      }
+    }
+    for(const issue of batch.issues) {
+      const start=batch.sourceText.indexOf(issue.text);
+      if(start<0) return batch;
+      const section=issue.section || null;
+      events.push({start,event:{id:`cached-question-${serial++}`,kind:"clarification",section,area:section,
+        sourceText:issue.text,targetId:null,fields:inputs(parseTranscript(issue.text,section).parsed),clarification:issue.reason}});
+    }
+    events.sort((a,b)=>a.start-b.start);
+    if(events.some((e,i)=>i && e.start<events[i-1].start+events[i-1].event.sourceText.length)) return batch;
+    const checked=interpretedVoiceBatch(batch.sourceText,{jobNumber:batch.metadata?.jobNumber || null,
+      events:events.map(e=>e.event)},material,batch.usage);
+    return {...batch,...checked};
+  } catch {
+    // Ambiguous old shapes retain their original editable review intact.
+    return batch;
+  }
 }

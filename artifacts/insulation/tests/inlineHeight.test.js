@@ -10,7 +10,7 @@ import { voiceAppHarness } from "./helpers/voiceAppHarness.js";
 import { INLINE_HEIGHT_TRANSCRIPT as transcript, inlineHeightInterpretation } from "./fixtures/inlineHeightTranscript.js";
 import { emptyFields } from "./fixtures/interpretationFixture.js";
 
-test("exact inline height dictation keeps 14 OC, applies height only, and separately calculates unfinished rectangle", () => {
+test("exact inline height dictation keeps 14 OC, applies height only, and preserves unfinished dimensions without assigning wall area", () => {
   const data = inlineHeightInterpretation();
   validateShape(data);
   const batch = interpretedVoiceBatch(transcript, data);
@@ -27,15 +27,17 @@ test("exact inline height dictation keeps 14 OC, applies height only, and separa
   assert.equal(wall.originalText, data.events[0].sourceText);
   assert.equal(unfinished.originalText, "Unfinished area, 20 by 30.");
   assert.equal(unfinished.area, "unfinished area");
-  assert.equal(unfinished.result.parsed.squareFeet, 600);
-  assert.deepEqual(batchIndividuallyReadyItems(batch).map(i => i.id), ["unfinished"]);
+  assert.equal(unfinished.result.parsed.squareFeet, undefined);
+  assert.equal(unfinished.result.parsed.unclassifiedArea, 600);
+  assert.equal(unfinished.section,null);
+  assert.deepEqual(batchIndividuallyReadyItems(batch).map(i => i.id), []);
   assert.equal(batchReadyItems(batch).length, 0);
   const totals = takeoffTotals(batch.items.map(i => ({ ...i.result, areaLabel: i.area })));
-  assert.equal(totals.totalMeasuredArea, 600);
+  assert.equal(totals.totalMeasuredArea, 0);
   assert.equal(totals.exteriorWallSF, 0);
   const html = renderVoiceBatchReview(batch);
   assert.match(html, /Correction applied/);
-  assert.match(html, /600 sq ft/);
+  assert.match(html, /600 SF/);
   assert.doesNotMatch(html, /Clarify this item|Resolve this correction only|Correction needs your choice/);
   assert.equal(batch.sourceText, transcript);
 });
@@ -54,7 +56,7 @@ test("short inline height correction can safely recover a missing target, but ne
   assert.equal(batch.items[0].fields.height, 9);
   assert.equal(batch.issues.length, 1);
   assert.equal(batch.issues[0].text, "Actually, it's 8-foot walls.");
-  assert.equal(batch.items[1].result.parsed.squareFeet, 600);
+  assert.equal(batch.items[1].result.parsed.unclassifiedArea, 600);
 });
 
 test("unsupported spacing survives direct parsing and cannot borrow a rectangle or supported multiplier", () => {
@@ -76,11 +78,11 @@ test("a collapsed whole-passage correction is locally separated without another 
   assert.equal(batch.items[0].result.parsed.height, 8);
   assert.equal(batch.items[0].result.parsed.spacing, 14);
   assert.equal(batch.items[0].result.parsed.squareFeet, undefined);
-  assert.equal(batch.items[1].result.parsed.squareFeet, 600);
+  assert.equal(batch.items[1].result.parsed.unclassifiedArea, 600);
   assert.equal(batch.items[0].corrections.length, 1);
 });
 
-test("actual Record Stop interpretation review preserves two rows, blocks saving only until spacing resolved, then derives exterior-only totals", async () => {
+test("actual Record Stop review preserves unfinished category clarification while independently resolving wall spacing", async () => {
   const app = await voiceAppHarness(false, { browserTranscriptionAvailable: true, interpretationEnabled: true });
   app.api.transcript = transcript;
   app.api.interpretationResponse = { interpretation: inlineHeightInterpretation(), usage: null };
@@ -88,7 +90,7 @@ test("actual Record Stop interpretation review preserves two rows, blocks saving
   assert.equal(app.read("state.voiceBatch.items.length"), 2);
   assert.equal(app.read("state.pendingVoiceCorrection"), null);
   assert.match(app.node("#voiceBatchReview").innerHTML, /Spacing 14.*unsupported/);
-  assert.match(app.node("#voiceBatchReview").innerHTML, /600 sq ft/);
+  assert.match(app.node("#voiceBatchReview").innerHTML, /600 SF/);
   assert.doesNotMatch(app.node("#voiceBatchReview").innerHTML, /Correction needs your choice/);
   await app.click("confirmVoiceBatch");
   assert.equal(app.saved.length, 0);
@@ -97,5 +99,7 @@ test("actual Record Stop interpretation review preserves two rows, blocks saving
   assert.match(app.node("#voiceBatchReview").innerHTML, /1 units/);
   assert.equal(app.calls.filter(c => c === "interpret").length, 1);
   assert.equal(app.saved.length, 0);
-  assert.equal(app.read("state.voiceBatch.items[1].result.parsed.squareFeet"), 600);
+  assert.equal(app.read("state.voiceBatch.items[1].result.parsed.unclassifiedArea"), 600);
+  await app.click("confirmVoiceBatch");
+  assert.equal(app.saved.length,0,"unfinished surface still requires explicit classification");
 });

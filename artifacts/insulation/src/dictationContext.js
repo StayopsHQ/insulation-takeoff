@@ -2,14 +2,42 @@ import { normalizeNumbers } from "./parser.js";
 import { findVoiceSectionMentions } from "./voiceBoundaries.js";
 import { hasAddOnWords } from "./takeoffOptions.js";
 import { incidentalCountingSpans, normalizedMeasurementSource, measurementRestartSpans } from "./countingSpeech.js";
+import { isUnclassifiedUnfinishedArea } from "./categoryVocabulary.js";
 
 const WALLS = ["exterior walls", "basement exterior", "party walls", "garage walls"];
 const floorKey = text => /\b(?:second|2nd)\s+floor\b/i.test(text) ? "second floor" :
   /\b(?:first|1st)\s+floor\b/i.test(text) ? "first floor" : null;
+const areaKey = area => String(area || "").toLowerCase().trim()
+  .replace(/\b1st\b/g,"first").replace(/\b2nd\b/g,"second").replace(/\b3rd\b/g,"third")
+  .replace(/^((?:first|second|third)\s+floor)(?:\s+(?:exterior\s+)?walls?)?$/,"$1");
+const sameWallArea = (event,previous) => {
+  const current=areaKey(event.area || event.section), prior=areaKey(previous.area || previous.section);
+  const named=floorKey(event.sourceText);
+  if(named && named!==floorKey(previous.area || "")) return false;
+  return current===prior || current===event.section && floorKey(prior) &&
+    /\b(?:now|back\s+to|same\s+floor|next\s+group)\b/i.test(event.sourceText);
+};
 const unfinishedBasement = text => /\bbasement(?:['’]s|\s+is)?\s+(?:all\s+)?unfinished\b/i.test(text);
 export const unfinishedBasementAmbiguity = (source, precedingText = "") =>
   unfinishedBasement(source) || /^\s*(?:and\s+)?just\s+\d+(?:\.\d+)?\s*x\s*\d+/i.test(normalizeNumbers(source)) &&
     unfinishedBasement(precedingText.slice(-250));
+
+export function spokenCountFields(event) {
+  const text=normalizeNumbers(event.sourceText);
+  const batt=text.match(/\b(\d+)\s+(?:batts?|bats)\b/i);
+  const bays=text.match(/\b(\d+)\s+bays?\b/i);
+  if(event.section==="attic" && (batt || bays) &&
+      !/\b\d+(?:\.\d+)?\s*(?:ft\s*)?x\s*\d+(?:\.\d+)?\b/i.test(text)) {
+    return {...event,fields:{...event.fields,length:null,width:null,
+      ...(bays?{bays:Number(bays[1])}:{}),...(batt?{quantity:Number(batt[1])}:{})}};
+  }
+  const count=text.match(/\b(\d+)\s+(?:count|pieces?|of\s+(?:them|those)|(?:(?:band|rim)\s+)?joists?|joisen|joystins|ribbons)\b/i) ||
+    text.match(/\bcount(?:\s+(?:of|is))?\s*[:=]?\s*(\d+)/i);
+  if(event.section==="band joists" && count) {
+    return {...event,fields:{...event.fields,lengths:[],length:null,width:null,quantity:Number(count[1])}};
+  }
+  return event;
+}
 
 export function spokenWallFields(event) {
   if (!WALLS.includes(event.section)) return event;
@@ -21,10 +49,24 @@ export function spokenWallFields(event) {
       measurementRestartSpans(event.sourceText).length) {
     event = {...event,kind:"measurement",targetId:null};
   }
+  const fields={...event.fields};
+  for(const [key,pattern] of [
+    ["bays",/\b(\d+(?:\.\d+)?)\s*bays?\b/g],
+    ["framing",/\b(2\s*x\s*[46])\b/g],
+    ["height",/\b(\d+(?:\.\d+)?)\s*ft\b(?!\s*oc)/g]
+  ]) {
+    const matches=[...text.matchAll(pattern)];
+    if(matches.length===1) fields[key]=key==="framing"?matches[0][1].replace(/\s/g,""):Number(matches[0][1]);
+  }
   const spacings = [...text.matchAll(/\b(\d+(?:\.\d+)?)\s*(ft\s*)?oc\b/g)];
+  event={...event,fields};
   if (spacings.length !== 1) return event;
   const spacing = spacings[0];
-  const fields = {...event.fields, spacing:Number(spacing[1])};
+  fields.spacing=Number(spacing[1]);
+  if(event.kind==="correction" && /\b(?:now|back\s+to)\s+\d+\s*oc\b/i.test(text) &&
+      /\b\d+\s*bays?\b/.test(text) && !/\b(?:actually|correction|make\s+that|i\s+mean)\b/i.test(text)) {
+    event={...event,kind:"measurement",targetId:null};
+  }
   // A foot unit attached to spacing is not a spoken wall height.
   if (spacing[2] && fields.height === Number(spacing[1]) &&
       !/\b\d+(?:\.\d+)?\s*ft\b/.test(text.replace(spacing[0], ""))) fields.height = null;
@@ -37,7 +79,7 @@ export function reliableWallContext(event, previous, gap = "") {
   const countOnlyQuestion = /^Is \d+(?:\.\d+)? a bay count\?/.test(previous?.validationMessage || "");
   return !(event.kind !== "measurement" || !previous || previous.validationMessage && !countOnlyQuestion ||
       !WALLS.includes(event.section) ||
-      event.section !== previous.section || (event.area || event.section) !== (previous.area || previous.section) ||
+      event.section !== previous.section || !sameWallArea(event,previous) ||
       /\d/.test(normalizeNumbers(gap)) || findVoiceSectionMentions(gap).length);
 }
 
@@ -61,7 +103,7 @@ export function inheritedWallInputs(event, previous, gap = "") {
   const source = normalizeNumbers(event.sourceText);
   const result = {};
   for (const key of ["framing", "height", "spacing"]) {
-    const value = event.fields[key];
+    const value = event.fields[key] ?? previous.fields?.[key];
     if (value == null || previous.fields?.[key] !== value) continue;
     // A doubtful bay total need not erase independently explicit framing,
     // spacing or height. Do not inherit any other unverified provider value.
@@ -71,9 +113,10 @@ export function inheritedWallInputs(event, previous, gap = "") {
         new RegExp(`\\b${value}\\s*${key === "spacing" ? "oc\\b" : "ft\\b(?!\\s*oc)"}`).test(prior);
       if (!explicit) continue;
     }
-    const values = key === "framing" ? value.split("x").map(Number) : [value];
-    const heard = (source.match(/\d+(?:\.\d+)?/g) || []).map(Number);
-    if (values.some(v => !heard.includes(v))) result[key] = { value, fromId: previous.id };
+    const explicitlyHeard = key === "framing" ?
+      new RegExp(`\\b${value.replace("x","\\s*x\\s*")}\\b`).test(source) :
+      new RegExp(`\\b${value}\\s*${key==="spacing"?"oc\\b":"ft\\b(?!\\s*oc)"}`).test(source);
+    if (!explicitlyHeard) result[key] = { value, fromId: previous.id };
   }
   return result;
 }
@@ -87,6 +130,10 @@ export function dictationEvidenceProblem(event, precedingText = "", inherited = 
     return "This sounds like spacing for the next wall, not a correction to the previous wall. Confirm which measurement it belongs to.";
   }
   if (event.kind !== "measurement") return null;
+  if(event.section==="attic" && /\b(?:bays?|batts?|bats)\b/i.test(text) &&
+      !/\b\d+(?:\.\d+)?\s*(?:ft\s*)?x\s*\d+(?:\.\d+)?\b/i.test(text)) {
+    return "This attic has bay/batt counts, not length-by-width dimensions. Counts and material notes are retained; confirm the dimensions before calculating attic square footage.";
+  }
   if (f.quantity != null && /\bmy\s+count\s+is\s+\d+\b/i.test(text) &&
       /\bunfinished\s+area\b/i.test(`${precedingText.slice(-150)} ${text}`)) {
     return `What does the count ${f.quantity} represent, and what are this unfinished area's dimensions? No area was inferred.`;
@@ -94,10 +141,14 @@ export function dictationEvidenceProblem(event, precedingText = "", inherited = 
   if (unfinishedBasementAmbiguity(event.sourceText, precedingText)) {
     return "Does this unfinished basement measurement describe walls, a ceiling, or another surface? Choose its category; it is not exterior-wall caulk area.";
   }
+  if(isUnclassifiedUnfinishedArea(event.sourceText,event.area)) {
+    return "What surface does this unfinished area describe? Choose its category; it is not included in wall square footage, caulk or foam.";
+  }
   if (event.section === "band joists" && /\b\d+(?:\.\d+)?\s*(?:ft\s*)?x\s*\d+(?:\.\d+)?\b/i.test(text)) {
     return "Are these band-joist lengths or building dimensions? Confirm the lengths; no perimeter or extra dimension was inferred.";
   }
-  if (event.section === "band joists" && /\b\d+\s+(?:of\s+(?:them|those)|joists?|joisen|joystins|ribbons|pieces?)\b/i.test(text)) {
+  if (event.section === "band joists" && (f.quantity!=null ||
+      /\b\d+\s+(?:of\s+(?:them|those)|(?:(?:band|rim)\s+)?joists?|joisen|joystins|ribbons|pieces?|count)\b|\bcount(?:\s+(?:of|is))?\s*[:=]?\s*\d+/i.test(text))) {
     return "Is this rim/band joist number a piece count or a length in feet? Confirm lengths before applying the existing band-joist rule.";
   }
   if (!WALLS.includes(event.section)) return null;
@@ -162,7 +213,8 @@ export function attachAtticAccessNotes(batch, transcript, events) {
       }
     }
     const batt = item.originalText.match(/\b(?:batts?|bats)\b/i);
-    if (item.section && batt) item.materialNotes = [`Batts (spoken "${batt[0]}"); no R-value or product inferred.`];
+    const battCount = normalizeNumbers(item.originalText).match(/\b(\d+)\s+(?:batts?|bats)\b/i);
+    if (item.section && batt) item.materialNotes = [`${battCount ? `${battCount[1]} batts` : "Batts"} (spoken "${batt[0]}"); no R-value or product inferred.`];
     retainDictationMetadata(item);
   }
 }

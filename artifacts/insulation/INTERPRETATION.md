@@ -149,6 +149,30 @@ before the basement groups. The original wording remains available in review.
 
 ## Spacing transitions and long recordings
 
+The reported-row fixture reconstructs the user's assessment, not original audio:
+second-floor groups 20/12/8/6 at 16/24/16/16 OC and eight-foot height calculate
+200/192/80/60 SF; first-floor groups calculate 253/180 SF. Known exterior/wall
+area is 965 SF, attics are separately 720 SF (180 sprinkler / 540 blown), caulk
+19.3 tubes, foam 4.825 units. Unsupported/incomplete items stay out of these
+provisional values. A 600-SF unfinished rectangle remains unclassified until
+its surface is chosen, not inferred as basement or exterior walls.
+
+Previously verified framing/height fill genuinely omitted fields in adjacent
+same-floor groups, including spelling variants of that floor's label. An
+explicit supported spacing does not need a redundant confirmation. Only
+fully grounded wall events can clear a provider's generic clarification; true
+ambiguity remains on its own editable row. An inaccessible attic's 4 bays and
+8 batts retain their counts/material note, not fabricated 4x8 dimensions.
+Explicit joist counts cannot become lengths, even if the provider returns them
+as a length list.
+
+Untouched unsaved GPT reviews from an earlier rules version are rechecked
+locally on draft restoration or Update measurement preview. This makes no
+API request, preserves the attempt counter, transcript and spoken corrections,
+and never saves anything. Saved/manually edited drafts or ambiguous historical
+source offsets are left unchanged. Confirmation remains blocked until genuine
+unresolved items are addressed; calculated rows retain their ready state.
+
 An explicit new spacing announcement followed by a new bay count is a new
 measurement even on the same floor. The first-floor regression starts with
 25 bays at 16 OC, corrects it to 23 (253 SF), then starts 10 bays at 24 OC

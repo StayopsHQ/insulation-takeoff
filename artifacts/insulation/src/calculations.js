@@ -87,7 +87,8 @@ export function takeoffTotals(entries = []) {
     const section = String(entry.section || "").trim().toLowerCase();
     const area = finiteNumber(parsed.area ?? parsed.squareFeet ?? 0, "Measured area");
     if (!["caulk", "foam", "baffles"].includes(section)) totalMeasuredArea += area;
-    if (["exterior walls", "basement exterior", "party walls", "garage walls"].includes(section)) wallSF += area;
+    const unfinished=/\bunfinished\b/i.test(`${entry.areaLabel || parsed.voiceArea || ""} ${entry.rawTranscript || ""}`);
+    if (["exterior walls", "basement exterior", "party walls", "garage walls"].includes(section) && !unfinished) wallSF += area;
     if (isExteriorWallMeasurement(entry)) exteriorWallSF += area;
     if (section === "attic") {
       atticSF += area;

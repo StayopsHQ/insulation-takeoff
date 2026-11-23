@@ -2,9 +2,10 @@ import {
   wallSquareFeet,
   atticTotals,
   bandJoistTotal,
-  slopeSquareFeet
+  slopeSquareFeet,
+  rectangleArea
 } from "./calculations.js";
-import { CATEGORY_PATTERNS, contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
+import { CATEGORY_PATTERNS, contextualCategoryMentions, explicitCategoryMentions, isUnclassifiedUnfinishedArea } from "./categoryVocabulary.js";
 import { hasAddOnWords } from "./takeoffOptions.js";
 
 const NUMBER_WORDS = Object.freeze({
@@ -212,6 +213,17 @@ export function parseTranscript(rawTranscript, currentSection = null, currentMat
   if (section === "garage ceiling" && hasAddOnWords(rawTranscript)) {
     Object.assign(result.parsed, {optionalAddOn:true, includeInTakeoff:false});
   }
+  if(isUnclassifiedUnfinishedArea(rawTranscript)) {
+    result.section=null;
+    result.requiresReview=true;
+    const pairs=extractDimensionPairs(normalizedTranscript);
+    if(pairs.length===1) {
+      result.parsed.unclassifiedArea=rectangleArea(pairs[0]);
+      result.parsed.dimensionPairs=pairs;
+    }
+    result.message=`What surface does this unfinished area describe? Choose its category; it is not wall or caulk area.${pairs.length===1?` Spoken dimensions give ${result.parsed.unclassifiedArea} SF, excluded from confirmed totals.`:""}`;
+    return result;
+  }
 
   if (ambiguous) {
     result.section = null;
@@ -252,7 +264,7 @@ export function parseTranscript(rawTranscript, currentSection = null, currentMat
       result.message = "Are these band-joist lengths or building dimensions? Confirm the lengths; no perimeter or extra dimension was inferred.";
       return result;
     }
-    if (/\b\d+\s+(?:of\s+(?:them|those)|joists?|joisen|joystins|ribbons|pieces?)\b/i.test(normalizedTranscript)) {
+    if (/\b\d+\s+(?:of\s+(?:them|those)|(?:(?:band|rim)\s+)?joists?|joisen|joystins|ribbons|pieces?|count)\b|\bcount(?:\s+(?:of|is))?\s*[:=]?\s*\d+/i.test(normalizedTranscript)) {
       result.requiresReview = true;
       result.message = "Is this a rim/band joist piece count or a length in feet? The band-joist rule needs lengths; no length was inferred from a count.";
       return result;
