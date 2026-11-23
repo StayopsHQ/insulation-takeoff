@@ -8,7 +8,7 @@ export const CATEGORY_VOCABULARY = [
   { section: "party walls", aliases: ["party wall", "shared walls", "demising wall", "common walls"],
     pattern: /\b(?:party|shared|demising|common)\s+walls?\b/i },
   { section: "band joists", aliases: ["band joist", "band joists", "banjoist", "banjoists", "rim joist", "rim joists", "band joice", "BJ", "B.J.", "bee jay"],
-    contextualAliases: ["bands", "band", "joists", "joist", "joisen"],
+    contextualAliases: ["bands", "band", "joists", "joist", "joisen", "joystins", "ribbons"],
     pattern: /\b(?:(?:band|rim)[ -]+(?:joists?|joices?)|banjoists?|b\s*\.?\s*j|bee\s+jay)\b\.?/i },
   { section: "attic", aliases: ["attic", "attics", "attic space", "roof space", "sprinkler insulation"],
     pattern: /\b(?:attics?|roof\s+space|sprinkler\s+insulation)\b/i },
@@ -44,7 +44,7 @@ const numbers = text => text.match(new RegExp(`\\b${NUMBER}\\b`, "ig")) || [];
 
 export function contextualCategoryMentions(text, explicitMentions = [], selectedSection = null) {
   const result = [];
-  for (const match of text.matchAll(/\b(?:bands?|joists?|joisen)\b/ig)) {
+  for (const match of text.matchAll(/\b(?:bands?|joists?|joisen|joystins|ribbons)\b/ig)) {
     if (explicitMentions.some(m => m.start <= match.index && m.end > match.index)) continue;
     const start = match.index;
     const end = start + match[0].length;
@@ -61,11 +61,14 @@ export function contextualCategoryMentions(text, explicitMentions = [], selected
     const linear = /\b(?:linear\s*(?:feet|foot|ft)|lineal\s*(?:feet|foot|ft)|lf|perimeter)\b/i.test(span) && numbers(span).length > 0;
     const bandContext = (previous?.section || selectedSection) === "band joists";
     const prefixCount = new RegExp(`^\\s*(?:(?:another|got|about)\\s+)?${NUMBER}\\s*(?:feet|foot|ft)?\\s*$`, "i").test(before);
-    const pronunciation = /^joisen$/i.test(match[0]);
+    const pronunciation = /^(?:joisen|joystins)$/i.test(match[0]);
     const dimensions = new RegExp(`${NUMBER}\\s*(?:by|x|×)\\s*${NUMBER}`, "i").test(span);
     const perimeter = linear && /\bperimeter\b/i.test(span);
     const continuation = bandContext && (numbers(after).length > 0 || prefixCount);
-    const supported = !structural && (heading && (list || linear || continuation) ||
+    const pairContext = text.slice(Math.max(0,start-40),Math.min(next?.start ?? text.length,end+120));
+    const gregPair = /\bjoystins\s+and\s+ribbons\b/i.test(pairContext) &&
+      /\b\d+\s+of\s+(?:those|them)\b/i.test(pairContext);
+    const supported = !structural && (gregPair || heading && (list || linear || continuation) ||
       prefixCount && (bandContext || pronunciation) ||
       pronunciation && heading && numbers(after).length > 0 ||
       perimeter ||

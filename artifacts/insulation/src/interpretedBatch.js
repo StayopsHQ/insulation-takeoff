@@ -4,10 +4,14 @@ import { findVoiceSectionMentions } from "./voiceBoundaries.js";
 import { isBareSectionAnnouncement, removeBareAnnouncements } from "./reviewAnnouncements.js";
 import { splitCollapsedInlineCorrections } from "./inlineCorrectionEvents.js";
 import { contextualCategoryMentions, explicitCategoryMentions } from "./categoryVocabulary.js";
-import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, reliableWallContext, unfinishedBasementAmbiguity, spokenWallFields, wallBayContinuation } from "./dictationContext.js";
+import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, reliableWallContext, selectWallContext, unfinishedBasementAmbiguity, spokenWallFields } from "./dictationContext.js";
+import { incidentalCountingSpans, maskCountingSpeech, isIncidentalCountingEvent, correctedBaySource, correctBayFalseStart, normalizedMeasurementSource, measurementRestartSpans } from "./countingSpeech.js";
+import { recordingLabels, isRecordingLabelEvent } from "./dictationMetadata.js";
 
 const wallSections = ["exterior walls", "basement exterior", "party walls", "garage walls"];
-const numberTokens = text => (normalizeNumbers(text).replace(/\b\d+(?:st|nd|rd|th)\b/gi, "").match(/\d+(?:\.\d+)?/g) || []).map(Number);
+const numberTokens = text => (normalizedMeasurementSource(maskCountingSpeech(text,
+  [...incidentalCountingSpans(text),...recordingLabels(text).spans]))
+  .replace(/\b\d+(?:st|nd|rd|th)\b/gi, "").match(/\d+(?:\.\d+)?/g) || []).map(Number);
 
 export function measurementText(section, f) {
   const words = [section || ""];
@@ -60,8 +64,9 @@ function fieldProblem(event, source, previousSection = null, inherited = {}) {
     if (!wallSections.includes(event.section) && event.section !== "band joists" && pairs.length > 1) return "Separate dimensions were combined into this item. Retry interpretation before confirming.";
   }
   if (f.slopeFactor != null && !(f.slopeFactor === 1 && /\b(?:no|without)\b/i.test(source)) && !numbers.includes(f.slopeFactor)) return "The slope factor was not explicitly heard.";
-  if (f.sprinklers != null && !/\bsprinklers?\b/i.test(source)) return "Sprinkler status was not explicitly heard.";
-  const noSprinklers = /\b(?:no|without)\s+sprinklers?\b/i.test(source);
+  const explicitlyBlown = event.section === "attic" && /\ball\s+(?:can\s+be\s+)?blown\b/i.test(source) && !/\bsprinklers?\b/i.test(source);
+  if (f.sprinklers != null && !/\bsprinklers?\b/i.test(source) && !explicitlyBlown) return "Sprinkler status was not explicitly heard.";
+  const noSprinklers = /\b(?:no|without)\s+sprinklers?\b/i.test(source) || explicitlyBlown;
   if (f.sprinklers === true && noSprinklers || f.sprinklers === false && !noSprinklers) return "Review the stated sprinkler status.";
   if (f.material && !/^R-(11|13|15|19|20|21|30|38|49)$/i.test(f.material)) return "Choose the material; the extracted material is unsupported.";
   if (f.slopeFactor != null && event.section !== "slopes") return "A slope factor belongs only to a slope.";
@@ -70,7 +75,7 @@ function fieldProblem(event, source, previousSection = null, inherited = {}) {
   if ((f.bays != null || f.framing || f.spacing != null || f.height != null) && !wallSections.includes(event.section)) return "Wall inputs were assigned to a different section.";
   const mentions = findVoiceSectionMentions(source).filter(m => !m.contextualWallArea && m.section);
   if (mentions.some(m => m.section !== event.section)) return "This item's source includes another area. Review this boundary.";
-  if (event.kind === "measurement" && (normalizeNumbers(source).match(/\b\d+(?:\.\d+)?\s*bays?\b/g) || []).length > 1) return "More than one wall count was returned in this item. Retry interpretation or correct this row.";
+  if (event.kind === "measurement" && (correctedBaySource(source).match(/\b\d+(?:\.\d+)?\s*bays?\b/g) || []).length > 1) return "More than one wall count was returned in this item. Retry interpretation or correct this row.";
   return null;
 }
 
@@ -82,9 +87,13 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
   const batch = { sourceText: transcript, boundaryVersion: 2, interpreter: "gpt", items: [], issues: [], metadata: {}, usage };
   const jobs = [...transcript.matchAll(/\b(?:start\s+)?job\s*(?:number\s*|#\s*)?(\d+)\b/ig)].map(m => m[1]);
   batch.metadata = { jobNumbers: [...new Set(jobs)], ...(jobs.length === 1 ? { jobNumber: jobs[0] } : {}) };
+  const recording = recordingLabels(transcript);
+  if (recording.labels.length) batch.metadata.recordingLabels = recording.labels;
   if (data.jobNumber && !jobs.includes(data.jobNumber)) throw new Error("Unverified job metadata.");
   let cursor = 0;
   let previousEventEnd = 0;
+  const countingSpans = incidentalCountingSpans(transcript);
+  const nonMeasurementSpans = [...countingSpans,...recording.spans,...measurementRestartSpans(transcript)];
   const seen = new Set();
   const addIssue = (event, reason, ids = []) => batch.issues.push({
     id: `issue-${batch.issues.length}`, text: event.sourceText, reason,
@@ -95,15 +104,22 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
     if (start < 0 || !event.id || seen.has(event.id)) throw new Error("Invalid event source, order, or ID.");
     cursor = start + event.sourceText.length;
     seen.add(event.id);
+    if (isRecordingLabelEvent(event.sourceText,start,recording.spans)) {
+      previousEventEnd = cursor;
+      continue;
+    }
+    if (isIncidentalCountingEvent(event.sourceText,start,countingSpans)) {
+      (batch.ignoredCounting ||= []).push(event.sourceText);
+      previousEventEnd = cursor;
+      continue;
+    }
     if (event.kind !== "correction" && isBareSectionAnnouncement(event.sourceText)) {
       (batch.ignoredAnnouncements ||= []).push(event.sourceText);
       continue;
     }
-    const previous = batch.items.at(-1);
-    const gap = transcript.slice(previousEventEnd, start);
-    const continuation = previous?.contextIssueCount === batch.issues.length
-      ? wallBayContinuation(event,previous,gap) : {event,matched:false};
-    event = continuation.event;
+    const {previous,gap} = selectWallContext(event,batch.items,
+      maskCountingSpeech(transcript,nonMeasurementSpans).slice(previousEventEnd,start),batch.issues.length);
+    event = correctBayFalseStart(event,previous,previous?.contextIssueCount === batch.issues.length && reliableWallContext(event,previous,gap));
     const inherited = previous?.contextIssueCount === batch.issues.length ? inheritedWallInputs(event, previous, gap) : {};
     const bayReference = previous?.contextIssueCount === batch.issues.length &&
       previous.fields?.bays != null &&
@@ -112,7 +128,7 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
         /^Spacing .*unsupported/.test(previous.result.message) &&
         /\b(?:bays?|walls?[\s\S]*\d+\s+of\s+them)\b/i.test(normalizeNumbers(previous.originalText)) &&
         !/\d/.test(normalizeNumbers(gap)) && !findVoiceSectionMentions(gap).length);
-    const contextProblem = dictationEvidenceProblem(event, transcript.slice(0, start), inherited, bayReference);
+    const contextProblem = dictationEvidenceProblem({...event,sourceText:correctedBaySource(event.sourceText)}, transcript.slice(0, start), inherited, bayReference);
     let problem = contextProblem || fieldProblem(event, event.sourceText, previous?.section, inherited);
     previousEventEnd = cursor;
     if (event.kind === "clarification") {
@@ -161,7 +177,6 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
     const validationMessage = problem || event.clarification || (!section ? "Choose the section for this measurement." : null);
     const item = {
       id: event.id, section, area: event.area, fields: event.fields, inheritedInputs: inherited, contextIssueCount: batch.issues.length,
-      bayContinuation:continuation.matched,
       material: event.fields.material || material, text, originalText: event.sourceText,
       corrections: [], saved: false, result: measurementResult(text, section, event.fields, event.fields.material || material, validationMessage)
     };
@@ -175,7 +190,9 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
   }
   // Catch silent omissions: numeric measurement speech may not disappear from review.
   let consumed = transcript;
-  for (const event of data.events) consumed = consumed.replace(event.sourceText, " ");
+  for (const event of data.events) consumed = consumed.replace(event.sourceText, " ".repeat(event.sourceText.length));
+  consumed = maskCountingSpeech(consumed,nonMeasurementSpans);
+  consumed = consumed.replace(/\b\d+(?:st|nd|rd|th)\s+floor\b/ig," ");
   consumed = consumed.replace(/\b(?:start\s+)?job\s*(?:number\s*|#\s*)?\d+\b/ig, " ");
   if (/\d/.test(normalizeNumbers(consumed))) {
     addIssue({ sourceText: consumed.trim(), section: null }, "Some numeric speech was not assigned. Review these words before confirming.");

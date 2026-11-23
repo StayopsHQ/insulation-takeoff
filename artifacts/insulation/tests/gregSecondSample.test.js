@@ -26,8 +26,8 @@ const addonSource = () => addonEvents().map(e=>e.sourceText).join(" ");
 test("second Greg sample retains distinct roof surfaces and all uncertain counts/spacing without fabricating garage-ceiling dimensions", () => {
   const batch=interpretedVoiceBatch(transcript,gregSecondInterpretation());
   const byId=Object.fromEntries(batch.items.map(i=>[i.id,i]));
-  assert.equal(batch.items.length,6);
-  assert.equal(batch.issues.length,2);
+  assert.equal(batch.items.length,5);
+  assert.equal(batch.issues.length,1);
   assert.deepEqual(batchIndividuallyReadyItems(batch).map(i=>i.id),["cathedral","roof"]);
   assert.deepEqual([byId.cathedral.section,byId.cathedral.result.parsed.squareFeet],["cathedral ceiling",240]);
   assert.deepEqual([byId.roof.section,byId.roof.result.parsed.squareFeet],["flat roof",400]);
@@ -36,11 +36,10 @@ test("second Greg sample retains distinct roof surfaces and all uncertain counts
   assert.match(byId.first.result.message,/Spacing 60.*unsupported/);
   assert.deepEqual([byId.garage.fields.framing,byId.garage.fields.bays,byId.garage.fields.spacing,byId.garage.fields.height],["2x6",30,10,null]);
   assert.match(byId.garage.result.message,/10 foot.*unsupported/);
-  assert.equal(byId.another.fields.bays,7);
-  assert.equal(byId.another.area,"second floor walls");
+  assert.equal(byId.another,undefined,"incidental counting does not create a bay group");
   assert.equal(byId.rim.fields.quantity,25);
   assert.match(byId.rim.result.message,/piece count.*length/);
-  for(const id of ["first","another","rim","garage"]) assert.equal(byId[id].result.parsed.squareFeet,undefined,id);
+  for(const id of ["first","rim","garage"]) assert.equal(byId[id].result.parsed.squareFeet,undefined,id);
   assert.equal(batch.items.some(i=>i.section==="garage ceiling"),false);
   const totals=takeoffTotals(batch.items.map(i=>i.result));
   assert.equal(totals.totalMeasuredArea,640);
@@ -75,11 +74,11 @@ test("unsupported speech spacing is preserved even if a mocked provider incorrec
   assert.equal(takeoffTotals(batch.items.map(i=>i.result)).totalMeasuredArea,640);
 });
 
-test("another seven creates one new wall in reliable context; pauses and floor ordinals do not add counts", () => {
+test("an explicit new bay statement remains a measurement; pauses and floor ordinals do not add counts", () => {
   const es=[
     event("first","exterior walls","1st floor exterior walls, 12 bays, 2 by four, 8 foot, 16 on center.",
       {bays:12,framing:"2x4",height:8,spacing:16},"first floor walls"),
-    event("second","exterior walls","Another 7 of them.",{bays:7,framing:"2x4",height:8,spacing:16},"first floor walls")
+    event("second","exterior walls","Another wall, 7 bays.",{bays:7,framing:"2x4",height:8,spacing:16},"first floor walls")
   ];
   const input=es.map(e=>e.sourceText).join(" Hold on, walking over. Okay. ");
   const b=interpretedVoiceBatch(input,{jobNumber:null,events:es});

@@ -25,15 +25,5 @@ export const GREG_SECOND_TRANSCRIPT = GREG_SECOND_EVENTS.map(e=>e.sourceText)
   .map((text,i)=>i===7?`Garage ceiling is gonna be an add-on. ${text}`:text).join(" ");
 export const gregSecondInterpretation = () => ({jobNumber:null,events:structuredClone(GREG_SECOND_EVENTS)});
 
-// Owner-confirmed context example, separate from the original unclear restart.
-// New-group inputs are explicit here, not inferred back onto the first group.
-export function confirmedSecondFloorGroups(firstSpacing = null, phrase = "Another 7 of them.") {
-  const area = "second floor walls";
-  const first = event("first12","exterior walls",
-    `2nd floor exterior walls, 12 bays, 2 by four, 8 foot${firstSpacing ? `, ${firstSpacing} on center` : ""}.`,
-    {bays:12,framing:"2x4",height:8,spacing:firstSpacing},area);
-  const next = event("next7","exterior walls",
-    `${phrase} 2 by four, 24 on center, 8 foot.`,
-    {bays:7,framing:"2x4",height:8,spacing:24},area);
-  return {transcript:`${first.sourceText} ${next.sourceText}`,interpretation:{jobNumber:null,events:[first,next]}};
-}
+// The intentionally wrong provider "another" event above tests that the local
+// counting guard removes it. The owner clarified that it is NOT seven bays.

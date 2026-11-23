@@ -98,12 +98,14 @@ category, but a piece count still requires lengths before calculation. Ordinary
 floor/ceiling joists stay ambiguous. Rectangular dimensions in band context
 require a length/footprint clarification, never an inferred perimeter.
 
-In a reliable wall-bay context, "another 7 of them" (or Greg's "another 7 bats")
-is a new seven-bay wall group, not batt insulation or a replacement count.
-The owner-confirmed second-floor example uses 2x4, 24 OC and 8-foot height on
-the new group, giving 112 SF. That confirmation does not supply spacing for
-the preceding 12-bay group. Regression fixtures keep new-group spacing explicit
-and also verify a standalone continuation cannot invent missing spacing.
+The owner corrected the second-floor sample: "another 7 of them" there is
+incidental counting before the actual measurement, not seven additional bays.
+Walking counts do not create rows or clarification blockers. A clear final bay
+statement remains a measurement; "of them" requires a reliable count referent,
+not merely a wall mentioned earlier. Never backfill unknown spacing or turn
+counting into batt insulation. The Maple Ridge excerpt fixture separately tests
+forward spacing changes, missing basement height, corrected bay false starts,
+and inaccessible attic/ceiling areas without inventing batts.
 An unexplained `37`, the ambiguous `25 ... 24 on centers ... got 7 of them`, and
 `basement's all unfinished ... just 60 by 9` must stay locally unresolved, never
 become inferred exterior-wall/caulk area. Walking filler does not start rows.
@@ -121,6 +123,29 @@ The second Greg fixture preserves the supplied counting/restart fragments and
 60-OC / foot-unit spacing literally. Floor ordinals are area metadata, not
 measurement numbers. A rim-joist piece count requires lengths before applying
 the existing rule; it is not automatically a linear-foot measurement.
+
+The Maple Ridge / slot two / take three fixture assembles the supplied excerpts
+and likely groups, not a verbatim full audio transcript. It tests 16 → 24 → 16
+spacing within each floor, restoring known inputs on a named floor return,
+and keeping a tentative 23-bay total local to its row. Independently explicit
+wall settings remain usable even if that row's bay count needs confirmation.
+The corrected "10 by eight … 10 days/bays … my bad" becomes 10 bays, not 10x8
+or a new 8-foot height. Basement heights remain unknown; joystins/ribbons 31
+and unfinished "my count is seven" remain counts without invented lengths/area.
+"All can be blown" has no sprinkler split; inaccessible attic/ceiling rectangles
+retain access notes and no assumed batt product. Unknown ceiling categories
+still require a local choice. Provider and storage calls in these tests are
+mocked; they do not establish live transcription/interpreter accuracy.
+
+The refined Maple Ridge fixture retains "slot two, Maple Ridge, take three" as
+recording labels, never as takeoff inputs or a numeric job ID. It preserves the
+new group's "16. I mean, sorry, 24 on center, 8 foot, 22" inline correction and
+the subsequent "Back to 16 on center, same floor. 14" as separate wall records.
+An abandoned number with an explicit unit is ignored only when the correction
+has the same unit type. Bare final counts require clear same-area measurement
+context, not an incidental counting sequence. A bare garage announcement does
+not invent a category, option or measurement; joystins/ribbons is one category
+before the basement groups. The original wording remains available in review.
 
 Cathedral ceiling, flat roof and garage walls are distinct sections. Roof and
 ceiling rectangles use the existing length × width calculation with no invented

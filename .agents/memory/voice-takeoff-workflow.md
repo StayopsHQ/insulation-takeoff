@@ -38,16 +38,31 @@ for natural variants rather than exact phrase matching.
 Do not infer Band Joists from ordinary joist structure/spacing or unrelated
 uses of "bands"; ask a targeted question on the ambiguous item only.
 
-In Greg's second-floor wall example, "another 7 of them" / "another 7 bats"
-means a separate seven-bay wall group, not seven insulation batts. The user
-confirmed 2x4, 24 OC and 8-foot height for that new group, not the prior 12 bays.
+In Greg's second-floor sample, the user corrected the earlier interpretation:
+"another 7 of them" and the number sequence are counting before the actual
+measurement, NOT an additional seven-bay group.
 
-**Why:** The user explicitly clarified this phrase and prohibited inferring or
-altering the first group's spacing.
+**Why:** The user said "That's him counting before stating his measurement the
+1 2 3 4". The earlier assumption that this established seven extra bays was wrong.
 
-**How to apply:** Use reliable wall-count context to resolve this pronunciation;
-never globally treat "bats" as bays, hardcode spacing for arbitrary continuations,
-merge the groups or backfill the first group's missing spacing from the second.
+**How to apply:** Distinguish incidental counting from a clearly stated final
+measurement. Do not create extra rows or clarification blockers for counting.
+Keep explicit actual measurements; ask only when the actual measurement is
+unclear. Never infer spacing from counting or treat "bats" globally as bays.
+
+Greg's Maple Ridge sample can switch spacing within a floor, revisit a missed
+wall, and correct a false-start rectangle to a bay count. Basement height was
+not spoken; "My count is seven" at the unfinished area is not a dimension.
+
+**Why:** The user supplied these examples and explicitly prohibited inventing
+missing heights, dimensions, or batts for inaccessible ceilings.
+
+**How to apply:** Keep floor/category context and forward spacing distinct from
+corrections. Treat "joystins and ribbons" as a likely band-joist count, requiring
+lengths for the existing rule; retain uncertainty when context is insufficient.
+Recording labels such as "slot two, Maple Ridge, take three" are metadata, not
+measurement values or a numeric job ID. A restart inside a newly announced wall
+group corrects that group's input, not the preceding completed measurement.
 
 Greg's access statements ("not accessible", "inaccessible") are notes on the
 relevant attic, not measurement categories or reasons to invent zero area.

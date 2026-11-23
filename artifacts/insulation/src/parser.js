@@ -35,6 +35,7 @@ function cleanMaterial(value) {
 export function normalizeNumbers(input) {
   let text = String(input ?? "").toLowerCase();
   text = text
+    .replace(/\b(?:two|2)[\s-]+by[\s-]+(fours|sixes)\b/g, (_, size) => `2 x ${size === "fours" ? 4 : 6}`)
     .replace(/\b(twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[-‑](one|two|three|four|five|six|seven|eight|nine)\b/g, "$1 $2")
     .replace(/\b(\d+)\s+(\d+)\s*\/\s*(\d+)\b/g, (_, whole, numerator, denominator) => {
       const divisor = Number(denominator);
@@ -251,7 +252,7 @@ export function parseTranscript(rawTranscript, currentSection = null, currentMat
       result.message = "Are these band-joist lengths or building dimensions? Confirm the lengths; no perimeter or extra dimension was inferred.";
       return result;
     }
-    if (/\b\d+\s+(?:of\s+them|joists?|joisen|pieces?)\b/i.test(normalizedTranscript)) {
+    if (/\b\d+\s+(?:of\s+(?:them|those)|joists?|joisen|joystins|ribbons|pieces?)\b/i.test(normalizedTranscript)) {
       result.requiresReview = true;
       result.message = "Is this a rim/band joist piece count or a length in feet? The band-joist rule needs lengths; no length was inferred from a count.";
       return result;
