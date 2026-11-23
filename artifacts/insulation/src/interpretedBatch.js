@@ -7,6 +7,7 @@ import { contextualCategoryMentions, explicitCategoryMentions } from "./category
 import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, reliableWallContext, selectWallContext, unfinishedBasementAmbiguity, spokenWallFields } from "./dictationContext.js";
 import { incidentalCountingSpans, maskCountingSpeech, isIncidentalCountingEvent, correctedBaySource, correctBayFalseStart, normalizedMeasurementSource, measurementRestartSpans } from "./countingSpeech.js";
 import { recordingLabels, isRecordingLabelEvent } from "./dictationMetadata.js";
+import { splitWallFlowEvents } from "./wallFlowEvents.js";
 
 const wallSections = ["exterior walls", "basement exterior", "party walls", "garage walls"];
 const numberTokens = text => (normalizedMeasurementSource(maskCountingSpeech(text,
@@ -81,6 +82,7 @@ function fieldProblem(event, source, previousSection = null, inherited = {}) {
 
 export function interpretedVoiceBatch(transcript, data, material = null, usage = null) {
   validateShape(data);
+  data = splitWallFlowEvents(data);
   data = splitCollapsedInlineCorrections(data);
   data = {...data, events:data.events.map(spokenWallFields)};
   validateShape(data);

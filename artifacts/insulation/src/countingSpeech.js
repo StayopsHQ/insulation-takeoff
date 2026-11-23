@@ -20,6 +20,11 @@ export function incidentalCountingSpans(transcript) {
     const restart = tail.match(/^[,\s]*down[,\s]*central[.\s]*\d+[.!]?/i);
     spans.push({start:match.index,end:match.index + match[0].length + (restart?.[0].length || 0)});
   }
+  for (const match of transcript.matchAll(/\bI\s+counted\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+twice[.!]?/ig)) {
+    const before=transcript.slice(Math.max(0,match.index-160),match.index);
+    if (/\b(?:make\s+that|correction)[\s\S]*?\bbays?[.!]?\s*$/i.test(before))
+      spans.push({start:match.index,end:match.index+match[0].length});
+  }
   for (const match of transcript.matchAll(countedReference())) {
     const last = spans.filter(s=>s.end <= match.index).at(-1);
     if (!last) continue;

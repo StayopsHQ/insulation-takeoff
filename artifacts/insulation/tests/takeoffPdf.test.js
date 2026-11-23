@@ -90,14 +90,18 @@ test("the completed output keeps the exact original two-page PDF template", asyn
   }
 });
 
-test("PDF generation rejects empty takeoffs and entries that cannot fit without omission", async () => {
+test("PDF generation rejects empty takeoffs but summarizes many reviewed measurements within the existing cells", async () => {
   await assert.rejects(createCompletedTakeoffPdf(template, { entries: [] }), /at least one measurement/i);
   const tooMany = Array.from({ length: 33 }, () => ({
     section: "slopes", status: "calculated", parsed: {
       dimensionPairs: [[22,14]], squareFeet: 385, slopeFactors: [1.25], formMaterialId: "slopes-r38-16k"
     }
   }));
-  await assert.rejects(createCompletedTakeoffPdf(template, { entries: tooMany }), /too long to fit on the original form/);
+  const output=await createCompletedTakeoffPdf(template, { entries: tooMany });
+  assert.equal((await PDFDocument.load(output)).getPageCount(),2);
+  assert.equal(prepareOriginalFormRows(tooMany)[0].quantity,33*385);
+  assert.equal(prepareOriginalFormRows(tooMany)[0].measurements.length,33,"full entry detail is not removed");
+  await assert.rejects(createCompletedTakeoffPdf(template, {entries:tooMany,job:{customer:"Long name ".repeat(100)}}),/customer.*field/);
 });
 
 test("the bundled template is exactly the original upload", async () => {

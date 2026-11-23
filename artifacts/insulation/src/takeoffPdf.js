@@ -89,29 +89,42 @@ function fitText(font, text, maxWidth, startingSize, minimumSize = 5.2) {
   let size = startingSize;
   while (size > minimumSize && font.widthOfTextAtSize(value, size) > maxWidth) size -= 0.2;
   if (font.widthOfTextAtSize(value, size) > maxWidth) {
-    throw new Error("A value is too long to fit on the original form. Shorten it or split the measurement into separate entries; nothing was omitted.");
+    throw new Error("This value cannot fit in the original form field. No source measurements were removed.");
   }
   return { text: value, size };
 }
 
-function drawTopText(page, font, text, x, top, maxWidth, size = 8, color = rgb(0.05, 0.13, 0.22)) {
-  const fitted = fitText(font, text, maxWidth, size);
+function drawTopText(page, font, text, x, top, maxWidth, size = 8, fieldLabel = "value") {
+  let fitted;
+  try { fitted = fitText(font, text, maxWidth, size); }
+  catch { throw new Error(`The original form's ${fieldLabel} field cannot display this value. No source measurements were removed.`); }
   if (!fitted.text) return;
   page.drawText(fitted.text, {
     x,
     y: page.getHeight() - top - fitted.size,
     size: fitted.size,
     font,
-    color
+    color:rgb(0.05, 0.13, 0.22)
   });
 }
 
 function writeHeader(page, font, headers, topOffset = 0) {
-  drawTopText(page, font, headers.date, 75, 52.7 + topOffset, 190, 7.5);
-  drawTopText(page, font, headers.lot, 320, 52.7 + topOffset, 110, 7.5);
-  drawTopText(page, font, headers.subdivision, 330, 65.4 + topOffset, 215, 7.5);
-  drawTopText(page, font, headers.customer, 103, 78.2 + topOffset, 170, 7.5);
-  drawTopText(page, font, headers.address, 75, 90.9 + topOffset, 200, 7.5);
+  drawTopText(page, font, headers.date, 75, 52.7 + topOffset, 190, 7.5, "date");
+  drawTopText(page, font, headers.lot, 320, 52.7 + topOffset, 110, 7.5, "lot");
+  drawTopText(page, font, headers.subdivision, 330, 65.4 + topOffset, 215, 7.5, "subdivision");
+  drawTopText(page, font, headers.customer, 103, 78.2 + topOffset, 170, 7.5, "customer");
+  drawTopText(page, font, headers.address, 75, 90.9 + topOffset, 200, 7.5, "address");
+}
+
+function measurementCellSummary(font, measurements) {
+  const counts=new Map();
+  for(const text of measurements) counts.set(text,(counts.get(text)||0)+1);
+  const compact=[...counts].map(([text,count])=>count>1?`${count} x (${text})`:text).join("; ");
+  // The fixed original cell is not a transcript store. Keep full reviewed
+  // entries in the app; show a count summary if all dimensions cannot fit.
+  for(const text of [measurements.join("; "),compact,`${measurements.length} reviewed measurements`]) {
+    try { fitText(font,text,170,6.2); return text; } catch {}
+  }
 }
 
 export function prepareOriginalFormRows(entries) {
@@ -160,7 +173,9 @@ export function prepareOriginalFormRows(entries) {
     const dimensions = parsed.dimensionPairs?.map((pair, index) =>
       `${displayNumber(pair[0])} x ${displayNumber(pair[1])}${parsed.slopeFactors?.[index] != null ? ` x ${displayNumber(parsed.slopeFactors[index])}` : ""}`).join("; ");
     const wall = parsed.bays != null ? `${displayNumber(parsed.bays)} bays ${parsed.framing || ""} ${displayNumber(parsed.height)}ft ${displayNumber(parsed.spacing)}OC` : "";
-    group.measurements.push(parsed.derivedFormText || dimensions || wall || (parsed.measurements?.length ? parsed.measurements.map(displayNumber).join(" + ") : formatMeasurements(entry)));
+    group.measurements.push(parsed.derivedFormText || dimensions || wall ||
+      (parsed.measurements?.length ? parsed.measurements.map(displayNumber).join(" + ") :
+        parsed.manualQuantity != null ? "Reviewed manual quantity" : "Reviewed quantity"));
     group.quantity += Number(parsed.manualQuantity ?? (parsed.sprinklerInsulation > 0 ? parsed.blownInsulation : quantity));
     groups.set(row.id, group);
   }
@@ -189,9 +204,9 @@ export async function createCompletedTakeoffPdf(templateBytes, options = {}) {
         drawTopText(page, font, `${displayNumber(value)} sq ft`, material === "R-38" ? 345 : 432, row.top, 47, 6.2);
       }
     } else {
-      drawTopText(page, font, measurements.join("; "), 314, row.top, 170, 6.2);
+      drawTopText(page, font, measurementCellSummary(font,measurements), 314, row.top, 170, 6.2, "Measurements");
     }
-    drawTopText(page, font, displayNumber(quantity), 491, row.top, 29, 7);
+    drawTopText(page, font, displayNumber(quantity), 491, row.top, 29, 7, "Total Footage");
   }
 
   // Category totals in unused space BELOW the original tables on page two.

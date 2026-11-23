@@ -147,6 +147,30 @@ context, not an incidental counting sequence. A bare garage announcement does
 not invent a category, option or measurement; joystins/ribbons is one category
 before the basement groups. The original wording remains available in review.
 
+## Spacing transitions and long recordings
+
+An explicit new spacing announcement followed by a new bay count is a new
+measurement even on the same floor. The first-floor regression starts with
+25 bays at 16 OC, corrects it to 23 (253 SF), then starts 10 bays at 24 OC
+(180 SF), retaining 2x4 / nine-foot inputs. Collapsed provider records are split
+only when the original wording independently supports the fields and targets.
+The duplicate-count explanation is retained, not treated as another value.
+The local comparison parser applies the same spacing boundary.
+
+Source transcripts/quotes support up to 100,000 characters; measurement JSON
+supports 1,000,000 UTF-8 bytes. Create/edit validate before writing and do not
+slice raw transcripts or serialized JSON. These are application safety bounds,
+not a database schema change. Above-limit text is explicitly refused, with
+the unsaved review retained; valid long recordings do not need manual splitting.
+
+The reported "too long to fit on the original form" exception came from PDF
+text fitting, not a D1 field limit: the Measurements cell is only 170 points
+wide and the minimum font size is 5.2 points. The original two-page layout is
+unchanged. Repeated measurements use a compact multiplicity summary; a cell
+that cannot hold all distinct dimensions uses a reviewed-measurement count,
+with the exact calculated total in Total Footage. Full source and detailed
+reviewed entries remain in the app, never dumped into the fixed-width cell.
+
 Cathedral ceiling, flat roof and garage walls are distinct sections. Roof and
 ceiling rectangles use the existing length × width calculation with no invented
 slope factor; they are not attic or wall area. Garage walls use the existing

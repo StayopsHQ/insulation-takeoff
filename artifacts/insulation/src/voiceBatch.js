@@ -3,6 +3,7 @@ import { isCorrectionUtterance } from "./voiceSession.js";
 import { findVoiceSectionMentions, findMeasurementBoundaries } from "./voiceBoundaries.js";
 import { removeBareAnnouncements } from "./reviewAnnouncements.js";
 import { retainDictationMetadata } from "./dictationContext.js";
+import { wallSpacingAnnouncements } from "./wallFlowEvents.js";
 
 // Interpret only explicit construction wording. All quantities come from parseTranscript.
 const CORRECTION = /\b(?:correction|correct that|actually|make that|make it|scratch that|i mean|i meant|sorry|rather|change|replace|instead of|no(?=\s*[,;]?\s+(?:\d|make\b|use\b|the\b)))\b/ig;
@@ -153,6 +154,7 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
       return [{ ...mention, start: count.index, type: "section" }];
     }),
     ...cues,
+    ...wallSpacingAnnouncements(batch.sourceText).map(match=>({type:"spacing",start:match.index,end:match.index})),
     ...[...batch.sourceText.matchAll(NEXT)].filter(match => !sections.some(mention =>
       mention.start < match.index + match[0].length && mention.end > match.index))
       .map(match => ({ type: "next", start: match.index, end: match.index + match[0].length })),
@@ -177,6 +179,7 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
   let area = section;
   let activeItem = null;
   let pending = null;
+  let spacingCarry = null;
   const flushPending = () => {
     if (pending && /\d/.test(normalizeNumbers(pending.text).replace(/\br\s*[- ]?\s*\d+\b/gi, ""))) {
       batch.items.push(pending);
@@ -193,6 +196,16 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
     text = original.replace(/(?:[,.;]\s*)?\b(?:and\s+)?(?:add\s+)?another(?:\s+(?:attic|wall|measurement|section))?[\s,.!?]*$/i, "")
       .replace(/\b(?:and\s+then|and|then|plus)\s*[,;:]?\s*$/i, "").trim();
     if (!/\d/.test(normalizeNumbers(text))) return;
+    const inheritedInputs={};
+    if (spacingCarry && /\bbays?\b/i.test(text)) {
+      const explicit=parseTranscript(text,section).parsed;
+      for(const key of ["framing","height"]) {
+        if (explicit[key] != null || spacingCarry[key]==null) continue;
+        text+=` ${key==="height" ? `${spacingCarry[key]} ft` : spacingCarry[key]}`;
+        inheritedInputs[key]={value:spacingCarry[key],fromId:spacingCarry.id};
+      }
+      spacingCarry=null;
+    }
     if (pending && pending.section === section) {
       text = `${pending.text} ${text}`;
       original = `${pending.originalText} ${original}`;
@@ -202,7 +215,7 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
     }
     const item = recalculateBatchItem({
       id: `draft-${batch.items.length}`, section, area, material, text: text.trim(),
-      originalText: original, corrections: [], saved: false
+      originalText: original, corrections: [], saved: false, inheritedInputs
     });
     if (item.result.status !== "calculated" && !item.result.requiresReview) {
       pending = item;
@@ -263,10 +276,14 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
       explicitCorrectionArea = event.area || null;
       cursor = event.start;
     } else if (event.type === "section") {
+      spacingCarry=null;
       const nextSection = event.contextualWallArea
         ? (["exterior walls", "basement exterior", "party walls", "garage walls"].includes(section) ? section : null)
         : event.section;
-      const nextArea = event.area || (section === nextSection ? area : nextSection);
+      const namedFloor = /\bfloor$/i.test(area || "") && !activeItem && !pending &&
+        ["exterior walls","basement exterior","party walls","garage walls"].includes(nextSection) &&
+        event.area === event.section;
+      const nextArea = namedFloor ? `${area} walls` : event.area || (section === nextSection ? area : nextSection);
       const startsNewWall = pending?.result.parsed.bays != null &&
         /\bbays?\b/i.test(batch.sourceText.slice(event.end, events[i + 1]?.start ?? batch.sourceText.length));
       if (section !== nextSection || area !== nextArea || startsNewWall) {
@@ -283,11 +300,16 @@ export function parseVoiceBatch(transcript, selectedSection = null, material = n
       }
       mode = "measurement";
       cursor = event.end;
+      if(event.type==="spacing") {
+        spacingCarry=activeItem?.result.status==="calculated" && !activeItem.result.requiresReview &&
+          ["exterior walls","basement exterior","party walls","garage walls"].includes(section) ?
+          {...activeItem.result.parsed,id:activeItem.id} : null;
+      }
       // Unnamed changes of area cannot silently inherit the previous section.
       const followingSection = events[i + 1]?.type === "section" &&
         !/\d/.test(normalizeNumbers(batch.sourceText.slice(event.end, events[i + 1].start)));
       const sameSectionAddition = /^(?:add\s+another|another\s+(?:wall|measurement))$/i.test(batch.sourceText.slice(event.start, event.end));
-      if (event.type !== "continuation" && !followingSection && !sameSectionAddition) {
+      if (!["continuation","spacing"].includes(event.type) && !followingSection && !sameSectionAddition) {
         section = null;
         area = null;
         activeItem = null;

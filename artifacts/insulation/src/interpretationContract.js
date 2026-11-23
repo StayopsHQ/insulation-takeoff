@@ -1,4 +1,5 @@
 // Shared wire contract: extracted inputs only. Calculated outputs are forbidden.
+import { MAX_TRANSCRIPT_CHARS } from "./dictationLimits.js";
 export const INTERPRETATION_MODEL = "gpt-6-luna";
 export const SECTIONS = ["exterior walls", "basement exterior", "party walls", "attic", "slopes", "band joists", "batt ceilings", "garage ceiling", "garage walls", "cathedral ceiling", "flat roof", "baffles", "sill", "caulk", "foam"];
 const nullableNumber = { type: ["number", "null"], minimum: 0, maximum: 100000 };
@@ -24,7 +25,7 @@ export const INTERPRETATION_SCHEMA = object({
     kind: { type: "string", enum: ["measurement", "correction", "clarification"] },
     section: { type: ["string", "null"], enum: [...SECTIONS, null] },
     area: nullableString,
-    sourceText: { type: "string", minLength: 1, maxLength: 10000 },
+    sourceText: { type: "string", minLength: 1, maxLength: MAX_TRANSCRIPT_CHARS },
     targetId: nullableString,
     fields: INPUT_FIELDS,
     clarification: { type: ["string", "null"], maxLength: 500 }

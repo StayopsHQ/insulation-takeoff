@@ -64,6 +64,17 @@ Recording labels such as "slot two, Maple Ridge, take three" are metadata, not
 measurement values or a numeric job ID. A restart inside a newly announced wall
 group corrects that group's input, not the preceding completed measurement.
 
+Full source transcripts are evidence, not PDF labels or measurement summaries.
+The fixed original form may use concise grouped measurement summaries while
+retaining the detailed reviewed records and exact totals in the app.
+
+**Why:** Long natural dictation must not require Greg to split his speech merely
+to fit an original printed cell. The user prohibited changing the PDF format.
+
+**How to apply:** Never truncate serialized measurement JSON or discard source
+text to satisfy a short display field. Validate bounded payloads explicitly,
+and summarize only the printed representation, not the stored measurements.
+
 Greg's access statements ("not accessible", "inaccessible") are notes on the
 relevant attic, not measurement categories or reasons to invent zero area.
 An unfinished-basement description alone does not establish exterior walls.

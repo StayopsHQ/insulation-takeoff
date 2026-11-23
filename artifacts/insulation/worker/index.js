@@ -1,3 +1,4 @@
+import { MAX_TRANSCRIPT_CHARS, MAX_MEASUREMENT_JSON_BYTES } from "../src/dictationLimits.js";
 import { passwordHash, verifyPassword } from "./passwords.js";
 import { interpretRecording } from "./interpretation.js";
 import { SECTIONS } from "../src/interpretationContract.js";
@@ -91,6 +92,18 @@ function requireString(value, label, max = 500) {
   if (!result || result.length > max) throw new HttpError(400, `${label} is required and must be at most ${max} characters.`);
   return result;
 }
+function measurementTranscript(value) {
+  const text=String(value ?? "");
+  if(text.length>MAX_TRANSCRIPT_CHARS) throw new HttpError(413,"Recording text exceeds the supported size. Nothing was truncated or saved; your review draft remains available.");
+  return text;
+}
+function measurementJson(value) {
+  if(value==null) return null;
+  const text=JSON.stringify(value);
+  if(new TextEncoder().encode(text).byteLength>MAX_MEASUREMENT_JSON_BYTES)
+    throw new HttpError(413,"Measurement details exceed the supported storage size. Nothing was truncated or saved; your review draft remains available.");
+  return text;
+}
 async function currentUser(request, env) {
   const token = parseCookies(request)[SESSION_COOKIE];
   if (!token) return null;
@@ -172,9 +185,9 @@ async function handleApi(request, env, url) {
   if (path === "/api/interpret" && method === "POST") {
     const user = await requireUser(request, env);
     if (!env.OPENAI_API_KEY) throw new HttpError(503, "OpenAI interpretation is not configured on this Worker.");
-    if (Number(request.headers.get("Content-Length") || 0) > 100000) throw new HttpError(413, "Transcript request too large.");
+    if (Number(request.headers.get("Content-Length") || 0) > MAX_MEASUREMENT_JSON_BYTES) throw new HttpError(413, "Transcript request too large. Nothing was saved.");
     const body = await bodyJson(request);
-    const transcript = requireString(body.transcript, "Transcript", 20000);
+    const transcript = requireString(body.transcript, "Transcript", MAX_TRANSCRIPT_CHARS);
     const jobId = requireString(body.jobId, "Job ID", 200);
     if (body.section != null && !SECTIONS.includes(body.section)) throw new HttpError(400, "Unsupported section context.");
     await hasJobAccess(env, jobId, user.id, true);
@@ -241,8 +254,8 @@ async function handleApi(request, env, url) {
     }
     const transcript = String(result?.text || "").trim();
     if (!transcript) throw new HttpError(422, "OpenAI did not recognize speech in this recording.");
-    if (transcript.length > 5000) {
-      throw new HttpError(422, "This transcript is too long for one takeoff entry. Record a shorter section at a time.");
+    if (transcript.length > MAX_TRANSCRIPT_CHARS) {
+      throw new HttpError(422, "Recording text exceeds the supported size. No text was truncated or saved; keep your recording and review text.");
     }
     return json({ transcript, model: "gpt-transcribe" });
   }
@@ -404,9 +417,9 @@ async function handleApi(request, env, url) {
     if (method === "POST") {
       const body = await bodyJson(request);
       const id = makeId(), now = nowIso();
-      const transcript = String(body.rawTranscript ?? "").slice(0, 5000);
+      const transcript = measurementTranscript(body.rawTranscript);
       const section = body.section ? String(body.section).slice(0, 100) : null;
-      const parsedJson = body.parsed == null ? null : JSON.stringify(body.parsed).slice(0, 20000);
+      const parsedJson = measurementJson(body.parsed);
       const status = String(body.status || "needs_review").slice(0, 40);
       const message = String(body.message || "").slice(0, 1000);
       await env.DB.prepare(`INSERT INTO measurements (id,job_id,section,raw_transcript,parsed_json,status,message,created_by,created_at,updated_at)
@@ -432,8 +445,8 @@ async function handleApi(request, env, url) {
     if (method === "PATCH") {
       const body = await bodyJson(request);
       const section = body.section == null ? row.section : String(body.section).slice(0, 100);
-      const transcript = body.rawTranscript == null ? row.raw_transcript : String(body.rawTranscript).slice(0, 5000);
-      const parsedJson = body.parsed === undefined ? row.parsed_json : body.parsed == null ? null : JSON.stringify(body.parsed).slice(0, 20000);
+      const transcript = body.rawTranscript == null ? row.raw_transcript : measurementTranscript(body.rawTranscript);
+      const parsedJson = body.parsed === undefined ? row.parsed_json : measurementJson(body.parsed);
       const status = body.status == null ? row.status : String(body.status).slice(0, 40);
       const message = body.message == null ? row.message : String(body.message).slice(0, 1000);
       const now = nowIso();
