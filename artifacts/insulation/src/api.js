@@ -46,6 +46,15 @@ export const api = {
   updateMeasurement: (id, data) => request(`/api/measurements/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteMeasurement: id => request(`/api/measurements/${encodeURIComponent(id)}`, { method: "DELETE" }),
   transcriptionStatus: () => request("/api/transcription-status"),
+  listLearnedCorrections: () => request("/api/learned-corrections"),
+  saveLearnedCorrection: example => request("/api/learned-corrections", { method:"POST", body:JSON.stringify(example) }),
+  setCorrectionLearningEnabled: enabled => request("/api/learned-corrections/preferences", {
+    method:"PATCH", body:JSON.stringify({ enabled })
+  }),
+  setLearnedCorrectionEnabled: (id, enabled) => request(`/api/learned-corrections/${encodeURIComponent(id)}`, {
+    method:"PATCH", body:JSON.stringify({ enabled })
+  }),
+  deleteLearnedCorrection: id => request(`/api/learned-corrections/${encodeURIComponent(id)}`, { method:"DELETE" }),
   interpretTranscript: (jobId, transcript, section) => request("/api/interpret", {
     method: "POST", body: JSON.stringify({ jobId, transcript, section: section || null })
   }),

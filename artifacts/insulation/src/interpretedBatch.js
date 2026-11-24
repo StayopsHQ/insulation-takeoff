@@ -9,6 +9,7 @@ import { attachAtticAccessNotes, dictationEvidenceProblem, inheritedWallInputs, 
 import { incidentalCountingSpans, maskCountingSpeech, isIncidentalCountingEvent, correctedBaySource, correctBayFalseStart, normalizedMeasurementSource, measurementRestartSpans } from "./countingSpeech.js";
 import { recordingLabels, isRecordingLabelEvent } from "./dictationMetadata.js";
 import { splitWallFlowEvents } from "./wallFlowEvents.js";
+import { correctionSnapshot } from "./correctionLearning.js";
 
 const wallSections = ["exterior walls", "basement exterior", "party walls", "garage walls"];
 const REVIEW_RULES_VERSION=3;
@@ -234,6 +235,11 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
     addIssue({ sourceText: consumed.trim(), section: null }, "Some numeric speech was not assigned. Review these words before confirming.");
   }
   attachAtticAccessNotes(batch, transcript, data.events);
+  for (const item of batch.items) {
+    if (!item.originalInterpreted) {
+      item.originalInterpreted = correctionSnapshot({ section:item.section, area:item.area, fields:item.fields });
+    }
+  }
   return removeBareAnnouncements(batch);
 }
 

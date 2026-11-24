@@ -9,8 +9,9 @@ import { createCompletedTakeoffPdf } from "./takeoffPdf.js";
 import { parseVoiceBatch, recalculateBatchItem, changeBatchSection, batchReadyItems, upgradeVoiceBatch } from "./voiceBatch.js";
 import { renderVoiceBatchReview } from "./voiceBatchView.js";
 import { renderTakeoffTotals } from "./takeoffTotalsView.js";
-import { interpretedVoiceBatch, refreshInterpretedReview } from "./interpretedBatch.js";
+import { interpretedVoiceBatch, refreshInterpretedReview, measurementText } from "./interpretedBatch.js";
 import { formRowChoices, resolveFormRow } from "./takeoffFormRows.js";
+import { batchItemSnapshot, makeCorrectionExample } from "./correctionLearning.js";
 
 const app = document.querySelector("#app");
 const state = {
@@ -22,6 +23,8 @@ const state = {
   voiceContext: null, voiceElapsedMs: 0, voiceTickStartedAt: null, manualDraft: "",
   voiceSaveProgress: 0, voiceSaveProgressText: "",
   voiceBatch: null,
+  correctionLearning: { available:null, enabled:true, examples:[], loading:false },
+  correctionLearningPanelOpen:false,
   browserTranscriptionAvailable: false, transcriptionStatusChecked: false, transcriptionStatusLoading: false,
   browserAudioBlob: null,
   busy: false, takeoffPdfUrl: null, takeoffPdfBusy: false
@@ -157,7 +160,133 @@ async function logout() {
   state.user = null;
   state.jobs = [];
   state.activeJob = null;
+  state.correctionLearning = { available:null, enabled:true, examples:[], loading:false };
+  state.correctionLearningPanelOpen = false;
   renderAuth();
+}
+
+function correctionLearningStatusText() {
+  const learning = state.correctionLearning;
+  if (learning.loading) return "Loading your private correction examples…";
+  if (learning.available === false) return learning.message ||
+    "Private learning storage is not enabled here. Reviews and measurement saving still work; no examples are being saved.";
+  if (learning.available == null) return "Open this panel to check private correction learning.";
+  return learning.enabled
+    ? `${learning.examples.length} private example${learning.examples.length === 1 ? "" : "s"} available. Repeated exact category corrections may apply automatically; value changes are shown for your approval.`
+    : "Learning is off. Your saved examples remain private and will not be applied.";
+}
+
+function correctionSnapshotLabel(snapshot) {
+  const fields = snapshot?.fields || {};
+  const labels = [
+    ["bays","bays"],["framing","framing"],["spacing","inches on center"],["height","feet"],
+    ["length","length"],["width","width"],["lengths","lengths"],["slopeFactor","slope factor"],
+    ["sprinklers","sprinklers"],["quantity","count"],["material","material"]
+  ];
+  const values = labels.flatMap(([key,label]) => {
+    const value = fields[key];
+    if (value == null || Array.isArray(value) && !value.length) return [];
+    return [`${label}: ${Array.isArray(value) ? value.join(", ") : value}`];
+  });
+  return [snapshot?.section || "Unassigned", snapshot?.area && snapshot.area !== snapshot.section ? snapshot.area : null, ...values]
+    .filter(Boolean).join(" · ");
+}
+
+function renderLearnedCorrectionList() {
+  const learning = state.correctionLearning;
+  if (learning.available !== true) return "";
+  if (!learning.examples.length) return "<p>No private correction examples saved yet.</p>";
+  return learning.examples.map(example => `
+    <details class="learned-correction">
+      <summary>${escapeHtml(example.correctionTypes.join(", "))} · ${escapeHtml(example.section || "Unassigned")} · used ${example.occurrenceCount} time${example.occurrenceCount === 1 ? "" : "s"}</summary>
+      <blockquote>${escapeHtml(example.sourceText)}</blockquote>
+      <p><strong>Original interpretation:</strong> ${escapeHtml(correctionSnapshotLabel(example.originalJson))}</p>
+      <p><strong>Before this edit:</strong> ${escapeHtml(correctionSnapshotLabel(example.beforeJson))}</p>
+      <p><strong>Your correction:</strong> ${escapeHtml(correctionSnapshotLabel(example.correctedJson))}</p>
+      <div class="action-row">
+        <button type="button" data-learned-toggle="${escapeHtml(example.id)}" data-enabled="${example.enabled}">${example.enabled ? "Disable example" : "Enable example"}</button>
+        <button type="button" class="danger-outline" data-learned-delete="${escapeHtml(example.id)}">Delete example</button>
+      </div>
+    </details>`).join("");
+}
+
+function refreshCorrectionLearningPanel() {
+  const status = document.querySelector("#correctionLearningStatus");
+  if (status) status.textContent = correctionLearningStatusText();
+  const enabled = document.querySelector("#correctionLearningEnabled");
+  if (enabled) {
+    enabled.checked = state.correctionLearning.enabled;
+    enabled.disabled = state.correctionLearning.available !== true || state.correctionLearning.loading;
+  }
+  const reload = document.querySelector("#refreshLearnedCorrections");
+  if (reload) reload.disabled = state.correctionLearning.loading;
+  const list = document.querySelector("#learnedCorrectionList");
+  if (list) list.innerHTML = renderLearnedCorrectionList();
+  document.querySelectorAll("[data-learned-toggle]").forEach(node =>
+    node.addEventListener("click", () => setLearnedCorrectionEnabled(node.dataset.learnedToggle, node.dataset.enabled !== "true"))
+  );
+  document.querySelectorAll("[data-learned-delete]").forEach(node =>
+    node.addEventListener("click", () => deleteLearnedCorrection(node.dataset.learnedDelete))
+  );
+}
+
+async function loadCorrectionLearning(force = false) {
+  if (!state.user || state.correctionLearning.loading || !force && state.correctionLearning.available != null) return;
+  state.correctionLearning.loading = true;
+  refreshCorrectionLearningPanel();
+  try {
+    const result = await api.listLearnedCorrections();
+    state.correctionLearning = {
+      available:result.available === true, enabled:result.enabled === true,
+      examples:Array.isArray(result.examples) ? result.examples : [], loading:false,
+      ...(!result.available ? { message:"Private learning storage is not enabled in this database yet. No examples are being saved; the takeoff workflow is unaffected." } : {})
+    };
+  } catch {
+    state.correctionLearning = { available:false, enabled:false, examples:[], loading:false,
+      message:"Could not load private corrections. No examples were changed; check your connection and refresh." };
+  }
+  refreshCorrectionLearningPanel();
+}
+
+async function setCorrectionLearningEnabled(enabled) {
+  const previous = state.correctionLearning.enabled;
+  state.correctionLearning.enabled = enabled;
+  state.correctionLearning.loading = true;
+  refreshCorrectionLearningPanel();
+  try {
+    const result = await api.setCorrectionLearningEnabled(enabled);
+    state.correctionLearning = { ...state.correctionLearning, available:true, enabled:result.enabled, loading:false };
+    setMessage(enabled ? "Private correction learning enabled for your account." : "Private corrections won't be applied to future reviews.");
+  } catch {
+    state.correctionLearning.enabled = previous;
+    state.correctionLearning.loading = false;
+    setMessage("The private learning setting wasn't saved. Your previous setting is unchanged.", "error");
+  }
+  refreshCorrectionLearningPanel();
+}
+
+async function setLearnedCorrectionEnabled(id, enabled) {
+  try {
+    await api.setLearnedCorrectionEnabled(id, enabled);
+    const example = state.correctionLearning.examples.find(item => item.id === id);
+    if (example) example.enabled = enabled;
+    refreshCorrectionLearningPanel();
+  } catch {
+    setMessage("That private correction setting wasn't saved.", "error");
+  }
+}
+
+async function deleteLearnedCorrection(id) {
+  const example = state.correctionLearning.examples.find(item => item.id === id);
+  if (!example || !window.confirm("Delete this private correction example? It will no longer affect future reviews.")) return;
+  try {
+    await api.deleteLearnedCorrection(id);
+    state.correctionLearning.examples = state.correctionLearning.examples.filter(item => item.id !== id);
+    refreshCorrectionLearningPanel();
+    setMessage("Private correction example deleted.");
+  } catch {
+    setMessage("That private correction example wasn't deleted.", "error");
+  }
 }
 
 async function bootstrap() {
@@ -352,6 +481,16 @@ function renderJob() {
           </div>
         </div>
       </details>
+      <section class="card correction-learning-panel">
+        <details id="correctionLearningPanel"${state.correctionLearningPanelOpen ? " open" : ""}>
+          <summary>Your private learned corrections</summary>
+          <p>These examples are private to your signed-in account. They are separate from shared job measurements.</p>
+          <p id="correctionLearningStatus" role="status">${correctionLearningStatusText()}</p>
+          <label class="learning-toggle"><input id="correctionLearningEnabled" type="checkbox"${state.correctionLearning.enabled ? " checked" : ""}${state.correctionLearning.available !== true || state.correctionLearning.loading ? " disabled" : ""}> Use my corrections to improve future reviews</label>
+          <button type="button" id="refreshLearnedCorrections"${state.correctionLearning.loading ? " disabled" : ""}>Refresh learned corrections</button>
+          <div id="learnedCorrectionList">${renderLearnedCorrectionList()}</div>
+        </details>
+      </section>
     </div>`);
   document.querySelector("#back").addEventListener("click", leaveActiveJob);
   document.querySelector("#sectionSelect").addEventListener("change", event => {
@@ -377,6 +516,18 @@ function renderJob() {
   document.querySelector("#discardVoiceReview").addEventListener("click", discardVoiceReview);
   document.querySelector("#retryBrowserTranscription").addEventListener("click", transcribeBrowserRecording);
   document.querySelector("#discardBrowserAudio").addEventListener("click", discardBrowserAudio);
+  document.querySelector("#correctionLearningPanel").addEventListener("toggle", event => {
+    state.correctionLearningPanelOpen = event.target.open;
+    if (event.target.open && state.correctionLearning.available == null) loadCorrectionLearning();
+  });
+  document.querySelector("#refreshLearnedCorrections").addEventListener("click", () => loadCorrectionLearning(true));
+  document.querySelector("#correctionLearningEnabled").addEventListener("change", event => setCorrectionLearningEnabled(event.target.checked));
+  document.querySelectorAll("[data-learned-toggle]").forEach(node =>
+    node.addEventListener("click", () => setLearnedCorrectionEnabled(node.dataset.learnedToggle, node.dataset.enabled !== "true"))
+  );
+  document.querySelectorAll("[data-learned-delete]").forEach(node =>
+    node.addEventListener("click", () => deleteLearnedCorrection(node.dataset.learnedDelete))
+  );
   document.querySelector("#voiceReviewText").addEventListener("input", event => {
     if (state.voiceBatch?.items.some(item => item.saved)) return;
     state.voiceReviewText = event.target.value;
@@ -1299,6 +1450,10 @@ function renderBatchReview() {
   const container = document.querySelector("#voiceBatchReview");
   if (!container) return;
   container.innerHTML = renderVoiceBatchReview(state.voiceBatch);
+  container.querySelectorAll?.("[data-open-correction-learning]").forEach(node => node.addEventListener("click", () => openCorrectionLearningPanel()));
+  container.querySelectorAll?.("[data-undo-learned]").forEach(node => node.addEventListener("click", () => undoLearnedCorrection(node.dataset.undoLearned)));
+  container.querySelectorAll?.("[data-apply-learned]").forEach(node => node.addEventListener("click", () => applyLearnedSuggestion(node.dataset.applyLearned)));
+  container.querySelectorAll?.("[data-dismiss-learned]").forEach(node => node.addEventListener("click", () => dismissLearnedSuggestion(node.dataset.dismissLearned)));
   document.querySelectorAll("[data-batch-edit]").forEach(node => node.addEventListener("change", () => editBatchItem(node.dataset.batchEdit, { text: node.value })));
   document.querySelectorAll("[data-batch-section]").forEach(node => node.addEventListener("change", () => editBatchItem(node.dataset.batchSection, { section: node.value, replaceSection: true })));
   document.querySelectorAll("[data-batch-addon]").forEach(node => node.addEventListener("change", () => setBatchAddOn(node.dataset.batchAddon, node.checked)));

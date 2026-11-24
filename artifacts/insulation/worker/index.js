@@ -2,6 +2,7 @@ import { MAX_TRANSCRIPT_CHARS, MAX_MEASUREMENT_JSON_BYTES } from "../src/dictati
 import { passwordHash, verifyPassword } from "./passwords.js";
 import { interpretRecording } from "./interpretation.js";
 import { SECTIONS } from "../src/interpretationContract.js";
+import { applyLearnedCorrections, correctionSnapshot, correctionTypesBetween, CORRECTION_TYPES, LEARNABLE_INPUT_FIELDS } from "../src/correctionLearning.js";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const SESSION_COOKIE = "takeoff_session";
@@ -125,6 +126,109 @@ async function requireAdmin(request, env) {
   if (user.role !== "admin") throw new HttpError(403, "Administrator permission required.");
   return user;
 }
+function isMissingCorrectionLearningStore(error) {
+  return /no such table:\s*(?:correction_learning_preferences|user_correction_examples|user_correction_example_observations)|does not exist.*(?:correction_learning|user_correction)/i.test(String(error));
+}
+async function correctionLearningState(env, userId, { includeExamples = false } = {}) {
+  try {
+    const preference = await env.DB.prepare("SELECT enabled FROM correction_learning_preferences WHERE user_id = ?").bind(userId).first();
+    const enabled = preference?.enabled !== 0;
+    const result = { available: true, enabled, examples: [] };
+    if (includeExamples) {
+      const rows = await env.DB.prepare(`
+        SELECT e.id,e.source_text AS sourceText,e.original_json AS originalJson,
+          e.before_json AS beforeJson,e.corrected_json AS correctedJson,e.section,e.area,
+          e.correction_types_json AS correctionTypesJson,e.occurrence_count AS occurrenceCount,
+          e.enabled,e.created_at AS createdAt
+        FROM user_correction_examples e WHERE e.user_id = ?
+        ORDER BY e.updated_at DESC LIMIT 100
+      `).bind(userId).all();
+      result.examples = (rows.results || []).map(row => ({
+        id: row.id, sourceText: row.sourceText,
+        originalJson: JSON.parse(row.originalJson),
+        beforeJson: JSON.parse(row.beforeJson),
+        correctedJson: JSON.parse(row.correctedJson),
+        section: row.section, area: row.area,
+        correctionTypes: JSON.parse(row.correctionTypesJson),
+        occurrenceCount: Number(row.occurrenceCount) || 0,
+        enabled: row.enabled === 1, createdAt: row.createdAt
+      }));
+    }
+    return result;
+  } catch (error) {
+    if (isMissingCorrectionLearningStore(error)) return { available: false, enabled: false, examples: [] };
+    throw error;
+  }
+}
+function validatedCorrectionSnapshot(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, `${label} must be a measurement snapshot.`);
+  const section = value.section == null ? null : String(value.section);
+  if (section && !SECTIONS.includes(section)) throw new HttpError(400, `${label} has an unsupported section.`);
+  const area = value.area == null ? null : requireString(value.area, `${label} area`, 120);
+  if (!value.fields || typeof value.fields !== "object" || Array.isArray(value.fields)) throw new HttpError(400, `${label} needs measurement inputs.`);
+  for (const key of Object.keys(value.fields)) if (!LEARNABLE_INPUT_FIELDS.includes(key)) throw new HttpError(400, `${label} has an unsupported input.`);
+  const fields = {};
+  for (const key of LEARNABLE_INPUT_FIELDS) {
+    const input = value.fields[key];
+    if (key === "lengths") {
+      if (input != null && (!Array.isArray(input) || input.length > 100 || input.some(n => !Number.isFinite(n) || n <= 0))) {
+        throw new HttpError(400, `${label} has invalid lengths.`);
+      }
+      fields[key] = input || [];
+    } else if (input == null) fields[key] = null;
+    else if (["framing","material"].includes(key)) {
+      if (typeof input !== "string" || input.length > 20) throw new HttpError(400, `${label} has an invalid ${key}.`);
+      fields[key] = input;
+    } else if (key === "sprinklers") {
+      if (typeof input !== "boolean") throw new HttpError(400, `${label} has invalid sprinkler status.`);
+      fields[key] = input;
+    } else {
+      if (!Number.isFinite(input) || input <= 0) throw new HttpError(400, `${label} has an invalid ${key}.`);
+      fields[key] = input;
+    }
+  }
+  return correctionSnapshot({ section, area, fields });
+}
+async function addPrivateCorrectionExample(env, userId, body) {
+  const sourceText = requireString(body.sourceText, "Original measurement words", 6000);
+  const actionId = requireString(body.actionId, "Correction action ID", 100);
+  if (!/^[a-zA-Z0-9_-]{16,100}$/.test(actionId)) throw new HttpError(400, "Invalid correction action ID.");
+  const originalJson = validatedCorrectionSnapshot(body.originalJson, "Original interpretation");
+  const beforeJson = validatedCorrectionSnapshot(body.beforeJson, "Previous review value");
+  const correctedJson = validatedCorrectionSnapshot(body.correctedJson, "Corrected review value");
+  const correctionTypes = correctionTypesBetween(beforeJson, correctedJson);
+  if (!correctionTypes.length || correctionTypes.some(type => !CORRECTION_TYPES.includes(type))) {
+    throw new HttpError(400, "This edit does not contain a supported correction.");
+  }
+  const fingerprint = await sha256(JSON.stringify([
+    sourceText.toLowerCase().replace(/\s+/g, " ").trim(),
+    originalJson,beforeJson,correctedJson,correctionTypes
+  ]));
+  const existing = await env.DB.prepare("SELECT id FROM user_correction_examples WHERE user_id = ? AND fingerprint = ?")
+    .bind(userId, fingerprint).first();
+  const id = existing?.id || makeId();
+  if (!existing) {
+    const count = await env.DB.prepare("SELECT COUNT(*) AS count FROM user_correction_examples WHERE user_id = ?").bind(userId).first();
+    if (Number(count?.count || 0) >= 500) throw new HttpError(429, "Your private correction list is full. Remove an old example before adding another.");
+  }
+  const now = nowIso();
+  const result = await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO user_correction_examples
+      (id,user_id,source_text,original_json,before_json,corrected_json,section,area,correction_types_json,fingerprint,occurrence_count,enabled,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,0,1,?,?)`)
+      .bind(id,userId,sourceText,JSON.stringify(originalJson),JSON.stringify(beforeJson),JSON.stringify(correctedJson),
+        correctedJson.section,correctedJson.area,JSON.stringify(correctionTypes),fingerprint,now,now),
+    env.DB.prepare(`INSERT OR IGNORE INTO user_correction_example_observations
+      (user_id,example_id,action_id,created_at) VALUES (?,?,?,?)`).bind(userId,id,actionId,now),
+    env.DB.prepare(`UPDATE user_correction_examples SET
+      occurrence_count=(SELECT COUNT(*) FROM user_correction_example_observations WHERE user_id=? AND example_id=?),
+      updated_at=? WHERE user_id=? AND id=?`).bind(userId,id,now,userId,id)
+  ]);
+  const row = await env.DB.prepare("SELECT id FROM user_correction_examples WHERE user_id = ? AND fingerprint = ?")
+    .bind(userId,fingerprint).first();
+  if (!row) throw new HttpError(503, "Private correction storage is unavailable; your measurement edit remains in the draft.");
+  return { id: row.id, duplicate: Boolean(existing), observationRecorded: Number(result?.[1]?.meta?.changes || 0) === 1 };
+}
 async function hasJobAccess(env, jobId, userId, write = false) {
   const row = await env.DB.prepare(`
     SELECT jm.permission FROM job_members jm
@@ -182,6 +286,63 @@ async function handleApi(request, env, url) {
     return json({ available: Boolean(env.OPENAI_API_KEY), provider: "OpenAI", model: "gpt-transcribe" });
   }
 
+  if (path === "/api/learned-corrections" && method === "GET") {
+    const user = await requireUser(request, env);
+    return json(await correctionLearningState(env, user.id, { includeExamples: true }));
+  }
+
+  if (path === "/api/learned-corrections" && method === "POST") {
+    const user = await requireUser(request, env);
+    const body = await bodyJson(request);
+    if (Number(request.headers.get("Content-Length") || 0) > 48 * 1024) throw new HttpError(413, "Correction example is too large.");
+    try {
+      const saved = await addPrivateCorrectionExample(env, user.id, body);
+      return json({ available: true, saved: true, ...saved }, 201);
+    } catch (error) {
+      if (isMissingCorrectionLearningStore(error)) throw new HttpError(503, "Private correction learning storage is not enabled yet. Your measurement edit remains in the draft; no learning example was saved.");
+      throw error;
+    }
+  }
+
+  if (path === "/api/learned-corrections/preferences" && method === "PATCH") {
+    const user = await requireUser(request, env);
+    const body = await bodyJson(request);
+    if (typeof body.enabled !== "boolean") throw new HttpError(400, "Choose whether private correction learning is enabled.");
+    try {
+      await env.DB.prepare(`INSERT INTO correction_learning_preferences (user_id,enabled,updated_at) VALUES (?,?,?)
+        ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at`)
+        .bind(user.id,body.enabled ? 1 : 0,nowIso()).run();
+      return json({ available: true, enabled: body.enabled });
+    } catch (error) {
+      if (isMissingCorrectionLearningStore(error)) throw new HttpError(503, "Private correction learning storage is not enabled yet. No preference was changed.");
+      throw error;
+    }
+  }
+
+  const learningExampleMatch = path.match(/^\/api\/learned-corrections\/([^/]+)$/);
+  if (learningExampleMatch) {
+    const user = await requireUser(request, env);
+    const id = decodeURIComponent(learningExampleMatch[1]);
+    try {
+      if (method === "PATCH") {
+        const body = await bodyJson(request);
+        if (typeof body.enabled !== "boolean") throw new HttpError(400, "Choose whether this correction is enabled.");
+        const result = await env.DB.prepare("UPDATE user_correction_examples SET enabled=?,updated_at=? WHERE id=? AND user_id=?")
+          .bind(body.enabled ? 1 : 0,nowIso(),id,user.id).run();
+        if (!Number(result.meta?.changes || 0)) throw new HttpError(404, "Private correction example not found.");
+        return json({ id, enabled: body.enabled });
+      }
+      if (method === "DELETE") {
+        const result = await env.DB.prepare("DELETE FROM user_correction_examples WHERE id=? AND user_id=?").bind(id,user.id).run();
+        if (!Number(result.meta?.changes || 0)) throw new HttpError(404, "Private correction example not found.");
+        return json({ ok: true });
+      }
+    } catch (error) {
+      if (isMissingCorrectionLearningStore(error)) throw new HttpError(503, "Private correction learning storage is not enabled yet. No example was changed.");
+      throw error;
+    }
+  }
+
   if (path === "/api/interpret" && method === "POST") {
     const user = await requireUser(request, env);
     if (!env.OPENAI_API_KEY) throw new HttpError(503, "OpenAI interpretation is not configured on this Worker.");
@@ -191,7 +352,34 @@ async function handleApi(request, env, url) {
     const jobId = requireString(body.jobId, "Job ID", 200);
     if (body.section != null && !SECTIONS.includes(body.section)) throw new HttpError(400, "Unsupported section context.");
     await hasJobAccess(env, jobId, user.id, true);
-    return json(await interpretRecording({ transcript, section: body.section }, env));
+    const result = await interpretRecording({ transcript, section: body.section }, env);
+    let learning = { available: false, enabled: false, applied: [], suggestions: [], conflicts: [] };
+    try {
+      const state = await correctionLearningState(env,user.id);
+      learning = { available: state.available, enabled: state.enabled, applied: [], suggestions: [], conflicts: [] };
+      if (state.available && state.enabled) {
+        const examples = await env.DB.prepare(`
+          SELECT id,source_text AS sourceText,original_json AS originalJson,corrected_json AS correctedJson,
+            correction_types_json AS correctionTypesJson,occurrence_count AS occurrenceCount,enabled
+          FROM user_correction_examples WHERE user_id=? AND enabled=1 ORDER BY updated_at DESC LIMIT 100
+        `).bind(user.id).all();
+        const reusable = (examples.results || []).map(row => ({
+          id:row.id,sourceText:row.sourceText,originalJson:JSON.parse(row.originalJson),
+          correctedJson:JSON.parse(row.correctedJson),correctionTypes:JSON.parse(row.correctionTypesJson),
+          occurrenceCount:Number(row.occurrenceCount)||0,enabled:row.enabled===1
+        }));
+        if (result.interpretation) {
+          const matched = applyLearnedCorrections(result.interpretation,reusable,true);
+          result.interpretation = matched.interpretation;
+          learning = { ...learning, applied:matched.applied, suggestions:matched.suggestions, conflicts:matched.conflicts };
+        }
+      }
+    } catch {
+      // Learning is optional; never make the paid interpretation fail because
+      // this user's separate private example store is unavailable.
+      learning = { available:false, enabled:false, applied:[], suggestions:[], conflicts:[] };
+    }
+    return json({ ...result, learning });
   }
 
   if (path === "/api/transcribe" && method === "POST") {
