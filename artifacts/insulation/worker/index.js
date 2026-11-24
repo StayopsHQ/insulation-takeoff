@@ -2,7 +2,9 @@ import { MAX_TRANSCRIPT_CHARS, MAX_MEASUREMENT_JSON_BYTES } from "../src/dictati
 import { passwordHash, verifyPassword } from "./passwords.js";
 import { interpretRecording } from "./interpretation.js";
 import { SECTIONS } from "../src/interpretationContract.js";
-import { applyLearnedCorrections, correctionSnapshot, correctionTypesBetween, CORRECTION_TYPES, LEARNABLE_INPUT_FIELDS } from "../src/correctionLearning.js";
+import { applyLearnedCorrections, correctionSnapshot, correctionTypesBetween, correctionSourceKey, CORRECTION_TYPES, LEARNABLE_INPUT_FIELDS } from "../src/correctionLearning.js";
+import { measurementText } from "../src/interpretedBatch.js";
+import { parseTranscript } from "../src/parser.js";
 
 const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
 const SESSION_COOKIE = "takeoff_session";
@@ -129,7 +131,7 @@ async function requireAdmin(request, env) {
 function isMissingCorrectionLearningStore(error) {
   return /no such table:\s*(?:correction_learning_preferences|user_correction_examples|user_correction_example_observations)|does not exist.*(?:correction_learning|user_correction)/i.test(String(error));
 }
-async function correctionLearningState(env, userId, { includeExamples = false } = {}) {
+async function correctionLearningState(env, userId, { includeExamples = false, offset = 0 } = {}) {
   try {
     const preference = await env.DB.prepare("SELECT enabled FROM correction_learning_preferences WHERE user_id = ?").bind(userId).first();
     const enabled = preference?.enabled !== 0;
@@ -141,9 +143,10 @@ async function correctionLearningState(env, userId, { includeExamples = false } 
           e.correction_types_json AS correctionTypesJson,e.occurrence_count AS occurrenceCount,
           e.enabled,e.created_at AS createdAt
         FROM user_correction_examples e WHERE e.user_id = ?
-        ORDER BY e.updated_at DESC LIMIT 100
-      `).bind(userId).all();
-      result.examples = (rows.results || []).map(row => ({
+        ORDER BY e.updated_at DESC,e.id LIMIT 51 OFFSET ?
+      `).bind(userId,offset).all();
+      result.nextOffset = rows.results?.length > 50 ? offset + 50 : null;
+      result.examples = (rows.results || []).slice(0,50).map(row => ({
         id: row.id, sourceText: row.sourceText,
         originalJson: JSON.parse(row.originalJson),
         beforeJson: JSON.parse(row.beforeJson),
@@ -190,7 +193,7 @@ function validatedCorrectionSnapshot(value, label) {
   return correctionSnapshot({ section, area, fields });
 }
 async function addPrivateCorrectionExample(env, userId, body) {
-  const sourceText = requireString(body.sourceText, "Original measurement words", 6000);
+  const sourceText = requireString(body.sourceText, "Original measurement words", MAX_TRANSCRIPT_CHARS);
   const actionId = requireString(body.actionId, "Correction action ID", 100);
   if (!/^[a-zA-Z0-9_-]{16,100}$/.test(actionId)) throw new HttpError(400, "Invalid correction action ID.");
   const originalJson = validatedCorrectionSnapshot(body.originalJson, "Original interpretation");
@@ -200,10 +203,22 @@ async function addPrivateCorrectionExample(env, userId, body) {
   if (!correctionTypes.length || correctionTypes.some(type => !CORRECTION_TYPES.includes(type))) {
     throw new HttpError(400, "This edit does not contain a supported correction.");
   }
+  const calculated = parseTranscript(measurementText(correctedJson.section,correctedJson.fields),
+    correctedJson.section,correctedJson.fields.material);
+  if (!correctedJson.section || calculated.section !== correctedJson.section ||
+      calculated.status !== "calculated" || calculated.requiresReview) {
+    throw new HttpError(400,"An incomplete or unsupported correction cannot become a reusable example. Your draft edit is unchanged.");
+  }
   const fingerprint = await sha256(JSON.stringify([
-    sourceText.toLowerCase().replace(/\s+/g, " ").trim(),
+    correctionSourceKey(sourceText),
     originalJson,beforeJson,correctedJson,correctionTypes
   ]));
+  const observed = await env.DB.prepare("SELECT example_id AS exampleId,fingerprint,status FROM user_correction_example_observations WHERE user_id=? AND action_id=?")
+    .bind(userId,actionId).first();
+  if (observed) {
+    if (observed.fingerprint !== fingerprint) throw new HttpError(409,"That correction action was already recorded with different values.");
+    if (observed.status === "recorded") return { id:observed.exampleId, duplicate:true, observationRecorded:false, deleted:observed.exampleId == null };
+  }
   const existing = await env.DB.prepare("SELECT id FROM user_correction_examples WHERE user_id = ? AND fingerprint = ?")
     .bind(userId, fingerprint).first();
   const id = existing?.id || makeId();
@@ -212,22 +227,33 @@ async function addPrivateCorrectionExample(env, userId, body) {
     if (Number(count?.count || 0) >= 500) throw new HttpError(429, "Your private correction list is full. Remove an old example before adding another.");
   }
   const now = nowIso();
+  const requestId = makeId();
   const result = await env.DB.batch([
+    env.DB.prepare(`INSERT INTO user_correction_example_observations
+      (user_id,example_id,action_id,fingerprint,request_id,status,created_at) VALUES (?,NULL,?,?,?,'pending',?)
+      ON CONFLICT(user_id,action_id) DO UPDATE SET request_id=excluded.request_id
+      WHERE status='pending' AND fingerprint=excluded.fingerprint`).bind(userId,actionId,fingerprint,requestId,now),
     env.DB.prepare(`INSERT OR IGNORE INTO user_correction_examples
       (id,user_id,source_text,original_json,before_json,corrected_json,section,area,correction_types_json,fingerprint,occurrence_count,enabled,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,0,1,?,?)`)
+      SELECT ?,?,?,?,?,?,?,?,?,?,0,1,?,?
+      WHERE EXISTS (SELECT 1 FROM user_correction_example_observations WHERE user_id=? AND action_id=? AND request_id=? AND status='pending')
+      AND (SELECT COUNT(*) FROM user_correction_examples WHERE user_id=?)<500`)
       .bind(id,userId,sourceText,JSON.stringify(originalJson),JSON.stringify(beforeJson),JSON.stringify(correctedJson),
-        correctedJson.section,correctedJson.area,JSON.stringify(correctionTypes),fingerprint,now,now),
-    env.DB.prepare(`INSERT OR IGNORE INTO user_correction_example_observations
-      (user_id,example_id,action_id,created_at) VALUES (?,?,?,?)`).bind(userId,id,actionId,now),
+        correctedJson.section,correctedJson.area,JSON.stringify(correctionTypes),fingerprint,now,now,userId,actionId,requestId,userId),
+    env.DB.prepare(`UPDATE user_correction_example_observations SET
+      example_id=(SELECT id FROM user_correction_examples WHERE user_id=? AND fingerprint=?),
+      status=CASE WHEN EXISTS(SELECT 1 FROM user_correction_examples WHERE user_id=? AND fingerprint=?) THEN 'recorded' ELSE 'pending' END
+      WHERE user_id=? AND action_id=? AND request_id=? AND status='pending'`)
+      .bind(userId,fingerprint,userId,fingerprint,userId,actionId,requestId),
     env.DB.prepare(`UPDATE user_correction_examples SET
-      occurrence_count=(SELECT COUNT(*) FROM user_correction_example_observations WHERE user_id=? AND example_id=?),
-      updated_at=? WHERE user_id=? AND id=?`).bind(userId,id,now,userId,id)
+      occurrence_count=(SELECT COUNT(*) FROM user_correction_example_observations o WHERE o.user_id=? AND o.example_id=user_correction_examples.id),
+      updated_at=? WHERE user_id=? AND fingerprint=?`).bind(userId,now,userId,fingerprint)
   ]);
-  const row = await env.DB.prepare("SELECT id FROM user_correction_examples WHERE user_id = ? AND fingerprint = ?")
-    .bind(userId,fingerprint).first();
-  if (!row) throw new HttpError(503, "Private correction storage is unavailable; your measurement edit remains in the draft.");
-  return { id: row.id, duplicate: Boolean(existing), observationRecorded: Number(result?.[1]?.meta?.changes || 0) === 1 };
+  const row = await env.DB.prepare("SELECT example_id AS id,fingerprint,status FROM user_correction_example_observations WHERE user_id=? AND action_id=?")
+    .bind(userId,actionId).first();
+  if (row?.fingerprint !== fingerprint) throw new HttpError(409,"That correction action was already recorded with different values.");
+  if (!row || row.status !== "recorded") throw new HttpError(429, "Your private correction list is full. Remove an old example and explicitly retry; your draft edit remains intact.");
+  return { id:row.id,duplicate:Boolean(existing),deleted:row.id==null,observationRecorded:Number(result?.[2]?.meta?.changes || 0)===1 };
 }
 async function hasJobAccess(env, jobId, userId, write = false) {
   const row = await env.DB.prepare(`
@@ -288,16 +314,22 @@ async function handleApi(request, env, url) {
 
   if (path === "/api/learned-corrections" && method === "GET") {
     const user = await requireUser(request, env);
-    return json(await correctionLearningState(env, user.id, { includeExamples: true }));
+    const offset = Number(url.searchParams.get("offset") || 0);
+    if (!Number.isInteger(offset) || offset < 0 || offset > 500) throw new HttpError(400,"Invalid private correction page.");
+    return json(await correctionLearningState(env, user.id, { includeExamples:true, offset }));
   }
 
   if (path === "/api/learned-corrections" && method === "POST") {
     const user = await requireUser(request, env);
+    if (Number(request.headers.get("Content-Length") || 0) > MAX_MEASUREMENT_JSON_BYTES) throw new HttpError(413, "Correction example is too large.");
     const body = await bodyJson(request);
-    if (Number(request.headers.get("Content-Length") || 0) > 48 * 1024) throw new HttpError(413, "Correction example is too large.");
+    if (new TextEncoder().encode(JSON.stringify(body)).byteLength > MAX_MEASUREMENT_JSON_BYTES) throw new HttpError(413,"Correction example is too large.");
     try {
+      const state = await correctionLearningState(env,user.id);
+      if (!state.available) throw new HttpError(503,"Private correction learning storage is not enabled yet. Your measurement edit remains in the draft; no learning example was saved.");
+      if (!state.enabled) return json({ available:true,saved:false,disabled:true });
       const saved = await addPrivateCorrectionExample(env, user.id, body);
-      return json({ available: true, saved: true, ...saved }, 201);
+      return json({ available:true, saved:!saved.deleted, ...saved },201);
     } catch (error) {
       if (isMissingCorrectionLearningStore(error)) throw new HttpError(503, "Private correction learning storage is not enabled yet. Your measurement edit remains in the draft; no learning example was saved.");
       throw error;
@@ -358,20 +390,25 @@ async function handleApi(request, env, url) {
       const state = await correctionLearningState(env,user.id);
       learning = { available: state.available, enabled: state.enabled, applied: [], suggestions: [], conflicts: [] };
       if (state.available && state.enabled) {
-        const examples = await env.DB.prepare(`
+        const sections = [...new Set((result.interpretation?.events || []).filter(event => event.kind==="measurement" && event.section).map(event => event.section))];
+        const examples = result.interpretation ? await env.DB.prepare(`
           SELECT id,source_text AS sourceText,original_json AS originalJson,corrected_json AS correctedJson,
-            correction_types_json AS correctionTypesJson,occurrence_count AS occurrenceCount,enabled
-          FROM user_correction_examples WHERE user_id=? AND enabled=1 ORDER BY updated_at DESC LIMIT 100
-        `).bind(user.id).all();
-        const reusable = (examples.results || []).map(row => ({
+            before_json AS beforeJson,correction_types_json AS correctionTypesJson,occurrence_count AS occurrenceCount,enabled
+          FROM user_correction_examples WHERE user_id=? AND enabled=1
+            AND (json_extract(original_json,'$.section') IS NULL ${sections.length ? `OR json_extract(original_json,'$.section') IN (${sections.map(()=>"?").join(",")})` : ""})
+          ORDER BY updated_at DESC,id LIMIT 101
+        `).bind(user.id,...sections).all() : {results:[]};
+        const reusable = (examples.results || []).slice(0,100).map(row => ({
           id:row.id,sourceText:row.sourceText,originalJson:JSON.parse(row.originalJson),
+          beforeJson:JSON.parse(row.beforeJson),
           correctedJson:JSON.parse(row.correctedJson),correctionTypes:JSON.parse(row.correctionTypesJson),
           occurrenceCount:Number(row.occurrenceCount)||0,enabled:row.enabled===1
         }));
         if (result.interpretation) {
           const matched = applyLearnedCorrections(result.interpretation,reusable,true);
           result.interpretation = matched.interpretation;
-          learning = { ...learning, applied:matched.applied, suggestions:matched.suggestions, conflicts:matched.conflicts };
+          learning = { ...learning, applied:matched.applied, suggestions:matched.suggestions, conflicts:matched.conflicts,
+            examplesConsidered:reusable.length,limited:(examples.results || []).length>100 };
         }
       }
     } catch {

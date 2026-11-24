@@ -205,6 +205,13 @@ pnpm --filter @workspace/insulation run test
 PORT=19324 BASE_PATH=/ pnpm --filter @workspace/insulation run build
 ```
 
+## Private correction learning
+
+See [Private correction learning](PRIVATE_CORRECTION_LEARNING.md) for review
+capture, owner-only management, conservative matching and verification.
+Persistent storage remains gated on separate database-schema approval; its SQL
+proposal is outside the automatically applied migration directory.
+
 ## Security and operations before real job use
 
 - Use unique passwords and keep `SETUP_TOKEN` private.

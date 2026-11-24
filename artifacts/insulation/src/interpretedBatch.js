@@ -89,6 +89,8 @@ function fieldProblem(event, source, previousSection = null, inherited = {}) {
 
 export function interpretedVoiceBatch(transcript, data, material = null, usage = null) {
   validateShape(data);
+  const modelInputs = new Map(data.events.filter(event => event.kind === "measurement").map(event =>
+    [event.id,correctionSnapshot({ section:event.section,area:event.area,fields:event.fields })]));
   data = splitWallFlowEvents(data);
   data = splitCollapsedInlineCorrections(data);
   data = {...data, events:data.events.map(spokenWallFields).map(spokenCountFields)};
@@ -237,7 +239,8 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
   attachAtticAccessNotes(batch, transcript, data.events);
   for (const item of batch.items) {
     if (!item.originalInterpreted) {
-      item.originalInterpreted = correctionSnapshot({ section:item.section, area:item.area, fields:item.fields });
+      item.originalInterpreted = modelInputs.get(item.id) ||
+        correctionSnapshot({ section:item.section, area:item.area, fields:item.fields });
     }
   }
   return removeBareAnnouncements(batch);
@@ -247,7 +250,7 @@ export function interpretedVoiceBatch(transcript, data, material = null, usage =
 // No provider request, no new transcription, and no automatic save.
 export function refreshInterpretedReview(batch, material=null) {
   if(!batch || batch.interpreter!=="gpt" || batch.reviewRulesVersion===REVIEW_RULES_VERSION ||
-      batch.validationBlocked || batch.items.some(i=>i.saved || i.corrections?.some(c=>c.utterance==="Edited during review")) ||
+      batch.validationBlocked || batch.items.some(i=>i.saved || i.learningCategoryNeedsChoice || i.learnedCorrection || i.learningSuggestion || i.learningCaptures?.length || i.corrections?.some(c=>c.utterance==="Edited during review")) ||
       batch.issues.some(i=>i.resolved || i.candidateIds?.length)) return batch;
   const empty=()=>Object.fromEntries(Object.keys(INPUT_FIELDS.properties).map(k=>[k,k==="lengths"?[]:null]));
   const inputs=parsed=>{

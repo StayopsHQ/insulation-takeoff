@@ -46,7 +46,7 @@ export const api = {
   updateMeasurement: (id, data) => request(`/api/measurements/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
   deleteMeasurement: id => request(`/api/measurements/${encodeURIComponent(id)}`, { method: "DELETE" }),
   transcriptionStatus: () => request("/api/transcription-status"),
-  listLearnedCorrections: () => request("/api/learned-corrections"),
+  listLearnedCorrections: (offset = 0) => request(`/api/learned-corrections?offset=${encodeURIComponent(offset)}`),
   saveLearnedCorrection: example => request("/api/learned-corrections", { method:"POST", body:JSON.stringify(example) }),
   setCorrectionLearningEnabled: enabled => request("/api/learned-corrections/preferences", {
     method:"PATCH", body:JSON.stringify({ enabled })

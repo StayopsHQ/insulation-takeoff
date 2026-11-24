@@ -11,7 +11,7 @@ import { renderVoiceBatchReview } from "./voiceBatchView.js";
 import { renderTakeoffTotals } from "./takeoffTotalsView.js";
 import { interpretedVoiceBatch, refreshInterpretedReview, measurementText } from "./interpretedBatch.js";
 import { formRowChoices, resolveFormRow } from "./takeoffFormRows.js";
-import { batchItemSnapshot, makeCorrectionExample } from "./correctionLearning.js";
+import { batchItemSnapshot, makeCorrectionExample, correctionSnapshot, describeCorrectionSnapshot } from "./correctionLearning.js";
 
 const app = document.querySelector("#app");
 const state = {
@@ -30,6 +30,10 @@ const state = {
   busy: false, takeoffPdfUrl: null, takeoffPdfBusy: false
 };
 let recordingTimer = null;
+let learningRevision = 0;
+let correctionActionSerial = 0;
+const correctionActionId = () => globalThis.crypto?.randomUUID?.() ||
+  `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${++correctionActionSerial}`;
 const nativeRecorder = createNativeVoiceRecorder({
   plugin: WhisperVoice,
   isAvailable: isWhisperKitAvailable,
@@ -156,13 +160,20 @@ async function logout() {
     return setMessage("Wait for the current recording action to finish before signing out.", "info");
   }
   await stopVoiceTranscription();
+  persistVoiceDraft();
   try { await api.logout(); } catch {}
   state.user = null;
   state.jobs = [];
   state.activeJob = null;
+  clearPrivateLearningCache();
+  renderAuth();
+}
+
+function clearPrivateLearningCache() {
+  state.voiceBatch = null;
   state.correctionLearning = { available:null, enabled:true, examples:[], loading:false };
   state.correctionLearningPanelOpen = false;
-  renderAuth();
+  learningRevision++;
 }
 
 function correctionLearningStatusText() {
@@ -177,19 +188,7 @@ function correctionLearningStatusText() {
 }
 
 function correctionSnapshotLabel(snapshot) {
-  const fields = snapshot?.fields || {};
-  const labels = [
-    ["bays","bays"],["framing","framing"],["spacing","inches on center"],["height","feet"],
-    ["length","length"],["width","width"],["lengths","lengths"],["slopeFactor","slope factor"],
-    ["sprinklers","sprinklers"],["quantity","count"],["material","material"]
-  ];
-  const values = labels.flatMap(([key,label]) => {
-    const value = fields[key];
-    if (value == null || Array.isArray(value) && !value.length) return [];
-    return [`${label}: ${Array.isArray(value) ? value.join(", ") : value}`];
-  });
-  return [snapshot?.section || "Unassigned", snapshot?.area && snapshot.area !== snapshot.section ? snapshot.area : null, ...values]
-    .filter(Boolean).join(" · ");
+  return describeCorrectionSnapshot(snapshot);
 }
 
 function renderLearnedCorrectionList() {
@@ -198,14 +197,14 @@ function renderLearnedCorrectionList() {
   if (!learning.examples.length) return "<p>No private correction examples saved yet.</p>";
   return learning.examples.map(example => `
     <details class="learned-correction">
-      <summary>${escapeHtml(example.correctionTypes.join(", "))} · ${escapeHtml(example.section || "Unassigned")} · used ${example.occurrenceCount} time${example.occurrenceCount === 1 ? "" : "s"}</summary>
+      <summary>${escapeHtml(example.correctionTypes.join(", "))} · ${escapeHtml(example.section || "Unassigned")} · confirmed ${example.occurrenceCount} time${example.occurrenceCount === 1 ? "" : "s"}</summary>
       <blockquote>${escapeHtml(example.sourceText)}</blockquote>
       <p><strong>Original interpretation:</strong> ${escapeHtml(correctionSnapshotLabel(example.originalJson))}</p>
       <p><strong>Before this edit:</strong> ${escapeHtml(correctionSnapshotLabel(example.beforeJson))}</p>
       <p><strong>Your correction:</strong> ${escapeHtml(correctionSnapshotLabel(example.correctedJson))}</p>
       <div class="action-row">
-        <button type="button" data-learned-toggle="${escapeHtml(example.id)}" data-enabled="${example.enabled}">${example.enabled ? "Disable example" : "Enable example"}</button>
-        <button type="button" class="danger-outline" data-learned-delete="${escapeHtml(example.id)}">Delete example</button>
+        <button type="button" data-learned-toggle="${escapeHtml(example.id)}" data-enabled="${example.enabled}"${learning.loading ? " disabled" : ""}>${example.enabled ? "Disable example" : "Enable example"}</button>
+        <button type="button" class="danger-outline" data-learned-delete="${escapeHtml(example.id)}"${learning.loading ? " disabled" : ""}>Delete example</button>
       </div>
     </details>`).join("");
 }
@@ -220,6 +219,11 @@ function refreshCorrectionLearningPanel() {
   }
   const reload = document.querySelector("#refreshLearnedCorrections");
   if (reload) reload.disabled = state.correctionLearning.loading;
+  const more = document.querySelector("#moreLearnedCorrections");
+  if (more) {
+    more.hidden = state.correctionLearning.nextOffset == null;
+    more.disabled = state.correctionLearning.loading;
+  }
   const list = document.querySelector("#learnedCorrectionList");
   if (list) list.innerHTML = renderLearnedCorrectionList();
   document.querySelectorAll("[data-learned-toggle]").forEach(node =>
@@ -230,18 +234,29 @@ function refreshCorrectionLearningPanel() {
   );
 }
 
-async function loadCorrectionLearning(force = false) {
+async function loadCorrectionLearning(force = false, append = false) {
   if (!state.user || state.correctionLearning.loading || !force && state.correctionLearning.available != null) return;
   state.correctionLearning.loading = true;
+  const revision = ++learningRevision;
+  const userId = state.user.id;
+  const previousExamples = append ? state.correctionLearning.examples : [];
+  const offset = append ? state.correctionLearning.nextOffset : 0;
+  if (offset == null) {
+    state.correctionLearning.loading = false;
+    return refreshCorrectionLearningPanel();
+  }
   refreshCorrectionLearningPanel();
   try {
-    const result = await api.listLearnedCorrections();
+    const result = await api.listLearnedCorrections(offset);
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     state.correctionLearning = {
       available:result.available === true, enabled:result.enabled === true,
-      examples:Array.isArray(result.examples) ? result.examples : [], loading:false,
+      examples:[...new Map([...previousExamples,...(Array.isArray(result.examples) ? result.examples : [])].map(example => [example.id,example])).values()],
+      nextOffset:result.nextOffset ?? null,loading:false,
       ...(!result.available ? { message:"Private learning storage is not enabled in this database yet. No examples are being saved; the takeoff workflow is unaffected." } : {})
     };
   } catch {
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     state.correctionLearning = { available:false, enabled:false, examples:[], loading:false,
       message:"Could not load private corrections. No examples were changed; check your connection and refresh." };
   }
@@ -249,15 +264,20 @@ async function loadCorrectionLearning(force = false) {
 }
 
 async function setCorrectionLearningEnabled(enabled) {
+  if (state.correctionLearning.loading || !state.user) return;
+  const userId = state.user.id;
+  const revision = ++learningRevision;
   const previous = state.correctionLearning.enabled;
   state.correctionLearning.enabled = enabled;
   state.correctionLearning.loading = true;
   refreshCorrectionLearningPanel();
   try {
     const result = await api.setCorrectionLearningEnabled(enabled);
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     state.correctionLearning = { ...state.correctionLearning, available:true, enabled:result.enabled, loading:false };
     setMessage(enabled ? "Private correction learning enabled for your account." : "Private corrections won't be applied to future reviews.");
   } catch {
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     state.correctionLearning.enabled = previous;
     state.correctionLearning.loading = false;
     setMessage("The private learning setting wasn't saved. Your previous setting is unchanged.", "error");
@@ -266,36 +286,59 @@ async function setCorrectionLearningEnabled(enabled) {
 }
 
 async function setLearnedCorrectionEnabled(id, enabled) {
+  if (state.correctionLearning.loading || !state.user) return;
+  const userId = state.user.id;
+  const revision = ++learningRevision;
+  state.correctionLearning.loading = true;
+  refreshCorrectionLearningPanel();
   try {
     await api.setLearnedCorrectionEnabled(id, enabled);
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     const example = state.correctionLearning.examples.find(item => item.id === id);
     if (example) example.enabled = enabled;
-    refreshCorrectionLearningPanel();
   } catch {
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     setMessage("That private correction setting wasn't saved.", "error");
   }
+  state.correctionLearning.loading = false;
+  refreshCorrectionLearningPanel();
 }
 
 async function deleteLearnedCorrection(id) {
+  if (state.correctionLearning.loading || !state.user) return;
   const example = state.correctionLearning.examples.find(item => item.id === id);
   if (!example || !window.confirm("Delete this private correction example? It will no longer affect future reviews.")) return;
+  const userId = state.user.id;
+  const revision = ++learningRevision;
+  state.correctionLearning.loading = true;
+  refreshCorrectionLearningPanel();
   try {
     await api.deleteLearnedCorrection(id);
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     state.correctionLearning.examples = state.correctionLearning.examples.filter(item => item.id !== id);
-    refreshCorrectionLearningPanel();
     setMessage("Private correction example deleted.");
   } catch {
+    if (revision !== learningRevision || state.user?.id !== userId) return;
     setMessage("That private correction example wasn't deleted.", "error");
   }
+  state.correctionLearning.loading = false;
+  refreshCorrectionLearningPanel();
 }
 
 async function bootstrap() {
   try {
     const result = await api.me();
+    if (state.user?.id !== result.user.id) {
+      if (state.user) persistVoiceDraft();
+      clearPrivateLearningCache();
+    }
     state.user = result.user;
     await loadJobs();
     renderDashboard();
   } catch (error) {
+    if (state.user) persistVoiceDraft();
+    state.user = null;
+    clearPrivateLearningCache();
     if (error.message.includes("SETUP_REQUIRED")) renderAuth(true);
     else renderAuth();
   }
@@ -442,6 +485,7 @@ function renderJob() {
               ${["exterior walls","basement exterior","party walls","band joists","attic","batt ceilings","slopes","garage ceiling","garage walls","cathedral ceiling","flat roof","sill","caulk","foam"].map(name => `<option value="${name}" ${state.section === name ? "selected" : ""}>${name}</option>`).join("")}
             </select>
           </label>
+          <button type="button" id="managePrivateCorrections">Manage private learned corrections</button>
         </details>
         <div class="measurements-title"><h2>Measurements</h2><span>${state.entries.length} ${state.entries.length === 1 ? "entry" : "entries"}</span></div>
         <div id="entries">${renderEntries()}</div>
@@ -485,10 +529,12 @@ function renderJob() {
         <details id="correctionLearningPanel"${state.correctionLearningPanelOpen ? " open" : ""}>
           <summary>Your private learned corrections</summary>
           <p>These examples are private to your signed-in account. They are separate from shared job measurements.</p>
+          <p>They are matched after interpretation, not shared with teammates or used to train a global model. Numeric changes are always suggestions for you to accept or reject.</p>
           <p id="correctionLearningStatus" role="status">${correctionLearningStatusText()}</p>
           <label class="learning-toggle"><input id="correctionLearningEnabled" type="checkbox"${state.correctionLearning.enabled ? " checked" : ""}${state.correctionLearning.available !== true || state.correctionLearning.loading ? " disabled" : ""}> Use my corrections to improve future reviews</label>
           <button type="button" id="refreshLearnedCorrections"${state.correctionLearning.loading ? " disabled" : ""}>Refresh learned corrections</button>
           <div id="learnedCorrectionList">${renderLearnedCorrectionList()}</div>
+          <button type="button" id="moreLearnedCorrections"${state.correctionLearning.nextOffset == null ? " hidden" : ""}${state.correctionLearning.loading ? " disabled" : ""}>Load more private examples</button>
         </details>
       </section>
     </div>`);
@@ -506,6 +552,7 @@ function renderJob() {
     persistVoiceDraft();
     document.querySelector("#currentSection").textContent = state.section || "Choose a section";
   });
+  document.querySelector("#managePrivateCorrections").addEventListener("click",openCorrectionLearningPanel);
   document.querySelector("#start")?.addEventListener("click", startVoiceTranscription);
   document.querySelector("#resume")?.addEventListener("click", startVoiceTranscription);
   document.querySelector("#pause")?.addEventListener("click", pauseVoiceTranscription);
@@ -518,9 +565,10 @@ function renderJob() {
   document.querySelector("#discardBrowserAudio").addEventListener("click", discardBrowserAudio);
   document.querySelector("#correctionLearningPanel").addEventListener("toggle", event => {
     state.correctionLearningPanelOpen = event.target.open;
-    if (event.target.open && state.correctionLearning.available == null) loadCorrectionLearning();
+    if (event.target.open) loadCorrectionLearning(true);
   });
   document.querySelector("#refreshLearnedCorrections").addEventListener("click", () => loadCorrectionLearning(true));
+  document.querySelector("#moreLearnedCorrections").addEventListener("click", () => loadCorrectionLearning(true,true));
   document.querySelector("#correctionLearningEnabled").addEventListener("change", event => setCorrectionLearningEnabled(event.target.checked));
   document.querySelectorAll("[data-learned-toggle]").forEach(node =>
     node.addEventListener("click", () => setLearnedCorrectionEnabled(node.dataset.learnedToggle, node.dataset.enabled !== "true"))
@@ -636,12 +684,20 @@ function renderVoiceCorrection() {
 }
 
 function voiceDraftKey(jobId) {
-  return `insulation-takeoff-voice-draft:${jobId}`;
+  return `insulation-takeoff-voice-draft:${state.user?.id || "unsigned"}:${jobId}`;
 }
 
 function restoreVoiceDraft(jobId) {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(voiceDraftKey(jobId)) || "null");
+    let saved = JSON.parse(sessionStorage.getItem(voiceDraftKey(jobId)) || "null");
+    if (!saved) {
+      // Preserve pre-learning drafts only; never import another account's new
+      // private examples, learning suggestions or immutable model snapshots.
+      const legacy = JSON.parse(sessionStorage.getItem(`insulation-takeoff-voice-draft:${jobId}`) || "null");
+      if (legacy && !legacy.ownerId && !legacy.voiceBatch?.learning &&
+          !legacy.voiceBatch?.items?.some(item => item.originalInterpreted || item.learningCaptures || item.learnedCorrection || item.learningSuggestion)) saved = legacy;
+    }
+    if (saved?.ownerId && saved.ownerId !== state.user?.id) return;
     if (!saved) return;
     state.voiceTranscript = String(saved.transcript || "");
     state.voicePendingText = String(saved.pendingText || "");
@@ -659,6 +715,14 @@ function restoreVoiceDraft(jobId) {
     state.voiceSaveProgress = Math.max(0, Number(saved.voiceSaveProgress) || 0);
     state.voiceSaveProgressText = String(saved.voiceSaveProgressText || "");
     state.voiceBatch = saved.voiceBatch?.sourceText === state.voiceReviewText ? saved.voiceBatch : null;
+    for (const item of state.voiceBatch?.items || []) {
+      for (const capture of item.learningCaptures || []) {
+        if (capture.status === "saving") {
+          capture.status = "failed";
+          item.learningMessage = "A private example save was interrupted. Your measurement edit is preserved; retry saving the example explicitly.";
+        }
+      }
+    }
     if (!state.voiceReviewProcessed) {
       state.voiceBatch = upgradeVoiceBatch(state.voiceBatch, state.voiceContext?.section || state.section, state.material);
       state.voiceBatch = refreshInterpretedReview(state.voiceBatch, state.voiceContext?.material || state.material);
@@ -686,6 +750,7 @@ function persistVoiceDraft() {
   if (!state.activeJob) return;
   try {
     sessionStorage.setItem(voiceDraftKey(state.activeJob.id), JSON.stringify({
+      ownerId:state.user?.id || null,
       transcript: state.voiceTranscript,
       pendingText: state.voicePendingText,
       pendingCorrection: state.pendingVoiceCorrection,
@@ -1092,6 +1157,27 @@ async function interpretVoiceReview(explicitRetry = false) {
       throw new Error(response.error);
     }
     const batch = interpretedVoiceBatch(text, response.interpretation, context.material || state.material, response.usage);
+    batch.learning = response.learning || null;
+    for (const applied of response.learning?.applied || []) {
+      const item = batch.items.find(item => item.id === applied.eventId);
+      if (!item) continue;
+      item.originalInterpreted = correctionSnapshot({
+        section:applied.originalSection, area:applied.originalArea, fields:applied.originalFields
+      });
+      item.learnedCorrection = applied;
+      item.learningPrevious = {
+        section:applied.originalSection, area:applied.originalArea,
+        fields:applied.originalFields, text:measurementText(applied.originalSection,applied.originalFields)
+      };
+    }
+    for (const suggestion of response.learning?.suggestions || []) {
+      const item = batch.items.find(item => item.id === suggestion.eventId);
+      if (item) item.learningSuggestion = suggestion;
+    }
+    for (const conflict of response.learning?.conflicts || []) {
+      const item = batch.items.find(item => item.id === conflict.eventId);
+      if (item) item.learningConflict = true;
+    }
     batch.interpretationAttempts = attempts + 1;
     state.voiceBatch = batch;
   } catch (error) {
@@ -1450,15 +1536,154 @@ function renderBatchReview() {
   const container = document.querySelector("#voiceBatchReview");
   if (!container) return;
   container.innerHTML = renderVoiceBatchReview(state.voiceBatch);
-  container.querySelectorAll?.("[data-open-correction-learning]").forEach(node => node.addEventListener("click", () => openCorrectionLearningPanel()));
-  container.querySelectorAll?.("[data-undo-learned]").forEach(node => node.addEventListener("click", () => undoLearnedCorrection(node.dataset.undoLearned)));
-  container.querySelectorAll?.("[data-apply-learned]").forEach(node => node.addEventListener("click", () => applyLearnedSuggestion(node.dataset.applyLearned)));
-  container.querySelectorAll?.("[data-dismiss-learned]").forEach(node => node.addEventListener("click", () => dismissLearnedSuggestion(node.dataset.dismissLearned)));
+  document.querySelectorAll("[data-open-correction-learning]").forEach(node => node.addEventListener("click", openCorrectionLearningPanel));
+  document.querySelectorAll("[data-undo-learned]").forEach(node => node.addEventListener("click", () => undoLearnedCorrection(node.dataset.undoLearned)));
+  document.querySelectorAll("[data-apply-learned]").forEach(node => node.addEventListener("click", () => applyLearnedSuggestion(node.dataset.applyLearned)));
+  document.querySelectorAll("[data-dismiss-learned]").forEach(node => node.addEventListener("click", () => dismissLearnedSuggestion(node.dataset.dismissLearned)));
+  document.querySelectorAll("[data-retry-learning]").forEach(node => node.addEventListener("click", () => retryCorrectionCapture(node.dataset.retryLearning)));
   document.querySelectorAll("[data-batch-edit]").forEach(node => node.addEventListener("change", () => editBatchItem(node.dataset.batchEdit, { text: node.value })));
   document.querySelectorAll("[data-batch-section]").forEach(node => node.addEventListener("change", () => editBatchItem(node.dataset.batchSection, { section: node.value, replaceSection: true })));
   document.querySelectorAll("[data-batch-addon]").forEach(node => node.addEventListener("change", () => setBatchAddOn(node.dataset.batchAddon, node.checked)));
   document.querySelectorAll("[data-batch-resolve]").forEach(node => node.addEventListener("click", () => resolveBatchIssue(node.dataset.batchResolve)));
   document.querySelectorAll("[data-batch-ignore]").forEach(node => node.addEventListener("click", () => resolveBatchIssue(node.dataset.batchIgnore, true)));
+}
+
+function openCorrectionLearningPanel() {
+  const panel = document.querySelector("#correctionLearningPanel");
+  state.correctionLearningPanelOpen = true;
+  panel.open = true;
+  panel.scrollIntoView({behavior:"smooth",block:"start"});
+  return loadCorrectionLearning(true);
+}
+
+async function captureHumanCorrection(item, before) {
+  if (state.voiceBatch?.interpreter !== "gpt" || !state.user) return;
+  const payload = makeCorrectionExample(item,before,batchItemSnapshot(item),correctionActionId());
+  if (!payload) {
+    if (item.result.status !== "calculated" || item.result.requiresReview) {
+      item.learningMessage = "This edit is unresolved; it won't be learned until the measurement is valid.";
+    } else {
+      item.learningMessage ||= "No new reusable input correction was made.";
+    }
+    persistVoiceDraft();
+    renderBatchReview();
+    return;
+  }
+  const capture = { payload, status:"pending" };
+  (item.learningCaptures ||= []).push(capture);
+  persistVoiceDraft();
+  await sendCorrectionCapture(item,capture);
+}
+
+async function sendCorrectionCapture(item, capture) {
+  if (capture.status === "saving" || capture.status === "saved") return;
+  const userId = state.user?.id;
+  if (!userId) return;
+  capture.status = "saving";
+  item.learningMessage = "Saving your private correction example… Job measurements are not saved yet.";
+  renderBatchReview();
+  persistVoiceDraft();
+  try {
+    const result = await api.saveLearnedCorrection(capture.payload);
+    if (state.user?.id !== userId) return;
+    if (result.deleted) {
+      capture.status = "saved";
+      item.learningMessage = "This example was already deleted; it wasn't recreated.";
+    } else if (result.disabled || !result.saved) {
+      capture.status = "paused";
+      item.learningMessage = "Private learning is off. Your measurement correction is still in this review.";
+    } else {
+      capture.status = "saved";
+      capture.exampleId = result.id;
+      item.learningMessage = "Private correction example saved. Confirm the recording separately to save job measurements.";
+      // This is a management cache only. Matching always reads fresh server data.
+      learningRevision++;
+      state.correctionLearning.loading = false;
+      state.correctionLearning.available = null;
+      if (state.correctionLearningPanelOpen) await loadCorrectionLearning(true);
+    }
+  } catch (error) {
+    if (state.user?.id !== userId) return;
+    capture.status = "failed";
+    item.learningMessage = `Private example wasn't saved: ${error.message || "connection unavailable"}. Your measurement correction remains in this review. Retry is manual.`;
+  }
+  if (state.voiceBatch?.items.includes(item)) {
+    persistVoiceDraft();
+    renderBatchReview();
+  }
+}
+
+async function retryCorrectionCapture(actionId) {
+  for (const item of state.voiceBatch?.items || []) {
+    const capture = item.learningCaptures?.find(entry => entry.payload.actionId === actionId);
+    if (capture && !["saved","saving"].includes(capture.status)) return sendCorrectionCapture(item,capture);
+  }
+}
+
+function dismissLearnedSuggestion(id) {
+  const item = state.voiceBatch?.items.find(entry => entry.id === id && !entry.saved);
+  if (!item || state.busy) return;
+  delete item.learningSuggestion;
+  persistVoiceDraft();
+  renderBatchReview();
+}
+
+function applyLearnedSuggestion(id) {
+  const item = state.voiceBatch?.items.find(entry => entry.id === id && !entry.saved);
+  if (!item?.learningSuggestion || state.busy) return;
+  const candidate = item.learningSuggestion.correctedJson;
+  const text = measurementText(candidate.section,candidate.fields);
+  const result = parseTranscript(text,candidate.section,candidate.fields.material || item.material);
+  if (!candidate.section || result.section !== candidate.section || result.status !== "calculated" || result.requiresReview) {
+    return setMessage("This proposed correction is still incomplete or unsupported. Edit this measurement directly; no proposal was applied.", "info");
+  }
+  item.learningPrevious = {
+    section:item.section,area:item.area,fields:item.fields,text:item.text,
+    result:item.result,validationMessage:item.validationMessage,material:item.material
+  };
+  const previousText = item.text;
+  item.section = candidate.section;
+  item.area = candidate.area;
+  item.fields = candidate.fields;
+  item.material = candidate.fields.material || item.material;
+  item.text = text;
+  recalculateBatchItem(item);
+  item.learnedCorrection = {
+    originalSection:item.learningPrevious.section,correctedSection:item.section,
+    exampleCount:item.learningSuggestion.exampleCount
+  };
+  item.corrections.push({utterance:"Reviewed correction",previousText,finalText:item.text});
+  delete item.learningSuggestion;
+  persistVoiceDraft();
+  renderBatchReview();
+  updateRecordingControls();
+  // Deliberate acceptance of an existing learned proposal is not fresh training
+  // evidence. Only a new human edit or explicit spoken-correction resolution is.
+}
+
+function undoLearnedCorrection(id) {
+  const item = state.voiceBatch?.items.find(entry => entry.id === id && !entry.saved);
+  if (!item?.learningPrevious || state.busy) return;
+  const previousText = item.text;
+  const previous = item.learningPrevious;
+  Object.assign(item,previous);
+  if (previous.result) {
+    if (previous.validationMessage) item.validationMessage = previous.validationMessage;
+    else delete item.validationMessage;
+  } else {
+    recalculateBatchItem(item);
+    item.learningCategoryNeedsChoice = true;
+    item.result.status = "needs_review";
+    item.result.requiresReview = true;
+    item.validationMessage = "The learned category correction was undone. Choose this measurement's category and review its inputs.";
+    item.result.message = item.validationMessage;
+  }
+  delete item.learnedCorrection;
+  delete item.learningPrevious;
+  item.corrections.push({utterance:"Learned correction undone",previousText,finalText:item.text});
+  persistVoiceDraft();
+  renderBatchReview();
+  updateRecordingControls();
 }
 
 function setBatchAddOn(id, include) {
@@ -1472,11 +1697,15 @@ function setBatchAddOn(id, include) {
   updateRecordingControls();
 }
 
-function editBatchItem(id, changes) {
+async function editBatchItem(id, changes) {
   if (state.busy || state.voiceReviewProcessed) return;
   const item = state.voiceBatch?.items.find(item => item.id === id);
   if (!item || item.saved) return;
   const previousText = item.text;
+  const before = batchItemSnapshot(item);
+  if (!item.originalInterpreted && state.voiceBatch.interpreter === "gpt") item.originalInterpreted = before;
+  const stillNeedsCategory = item.learningCategoryNeedsChoice && !changes.replaceSection &&
+    !(changes.text && detectSection(changes.text) === item.section);
   // A manually selected section must not be overridden by the old spoken label.
   if (changes.replaceSection) {
     changeBatchSection(item, changes.section);
@@ -1484,13 +1713,26 @@ function editBatchItem(id, changes) {
     item.text = changes.text.trim();
     recalculateBatchItem(item);
   }
+  if (stillNeedsCategory) {
+    item.result.status = "needs_review";
+    item.result.requiresReview = true;
+    item.validationMessage = "Choose this measurement's category after undoing the learned correction. Changing dimensions alone does not resolve its category.";
+    item.result.message = item.validationMessage;
+  } else {
+    delete item.learningCategoryNeedsChoice;
+  }
   item.corrections.push({ utterance: "Edited during review", previousText, finalText: item.text });
+  delete item.learningSuggestion;
+  delete item.learnedCorrection;
+  delete item.learningPrevious;
+  delete item.learningConflict;
   persistVoiceDraft();
   renderBatchReview();
   updateRecordingControls();
+  await captureHumanCorrection(item,before);
 }
 
-function resolveBatchIssue(id, keepOriginal = false) {
+async function resolveBatchIssue(id, keepOriginal = false) {
   if (state.busy) return;
   const issue = state.voiceBatch?.issues.find(issue => issue.id === id && !issue.resolved);
   if (!issue) return;
@@ -1508,11 +1750,14 @@ function resolveBatchIssue(id, keepOriginal = false) {
       return setMessage("Enter one complete final measurement in the selected item's section.", "info");
     }
     const previousText = item.text;
+    const before = batchItemSnapshot(item);
+    if (!item.originalInterpreted && state.voiceBatch.interpreter === "gpt") item.originalInterpreted = before;
     item.text = text;
     recalculateBatchItem(item);
     item.corrections.push({ utterance: issue.text, previousText, finalText: text });
     issue.resolved = true;
     issue.targetId = item.id;
+    await captureHumanCorrection(item,before);
   }
   state.voiceReviewProcessed = state.voiceBatch.items.length > 0 &&
     state.voiceBatch.items.every(item => item.saved) && state.voiceBatch.issues.every(issue => issue.resolved);

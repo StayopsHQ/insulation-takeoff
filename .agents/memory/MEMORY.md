@@ -3,3 +3,4 @@
 - [Native build readiness](native-build-readiness.md) — keep speech SDK versions pinned until Xcode/device verification; Linux sync is not a Swift build.
 - [Voice takeoff workflow](voice-takeoff-workflow.md) — native microphone CTA is primary; manual entry is separate; stop and review before processing.
 - [User-confirmed category rules](category-rules.md) — separate attic/roof categories, exterior-only caulk and optional garage-ceiling add-ons.
+- [Private correction learning](private-correction-learning.md) — user-owned examples, no global training; numeric changes remain proposals, never blanket replacements.

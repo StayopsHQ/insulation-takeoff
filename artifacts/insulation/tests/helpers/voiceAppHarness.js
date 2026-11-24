@@ -10,7 +10,8 @@ import * as batch from "../../src/voiceBatch.js";
 import { renderVoiceBatchReview } from "../../src/voiceBatchView.js";
 import { renderTakeoffTotals } from "../../src/takeoffTotalsView.js";
 import { formRowChoices, resolveFormRow } from "../../src/takeoffFormRows.js";
-import { interpretedVoiceBatch, refreshInterpretedReview } from "../../src/interpretedBatch.js";
+import { interpretedVoiceBatch, refreshInterpretedReview, measurementText } from "../../src/interpretedBatch.js";
+import * as learning from "../../src/correctionLearning.js";
 
 // Exercises actual main.js click handlers without network, microphone, Apple SDK
 // or real storage. This is not a substitute for an iPhone hardware test.
@@ -69,6 +70,16 @@ export async function voiceAppHarness(available = true, {
     }
   };
   const api = {
+    async listLearnedCorrections() {
+      calls.push("learn-list");
+      return {available:false,enabled:false,examples:[]};
+    },
+    async saveLearnedCorrection(payload) {
+      calls.push("learn-save");
+      api.lastLearnedCorrection = structuredClone(payload);
+      throw new Error("Private correction learning storage is not enabled yet.");
+    },
+    async logout() { calls.push("logout"); return {ok:true}; },
     async interpretTranscript(jobId, transcript, section) {
       calls.push("interpret");
       api.lastInterpretation = { jobId, transcript, section };
@@ -98,7 +109,7 @@ export async function voiceAppHarness(available = true, {
     }
   };
   context = vm.createContext({
-    ...parser, ...session, ...native, ...batch, interpretedVoiceBatch, refreshInterpretedReview, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
+    ...parser, ...session, ...native, ...batch, ...learning, interpretedVoiceBatch, refreshInterpretedReview, measurementText, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
     createBrowserVoiceRecorder: options => createBrowserVoiceRecorder({
       ...options,
       mediaDevices: browserCaptureSupported ? mediaDevices : {},
@@ -116,7 +127,7 @@ export async function voiceAppHarness(available = true, {
           item.dataset.saveFormQuantity = id;
           return item;
         })
-        : (selector.startsWith("[data-batch-") || selector === "[data-form-material]" || selector === "[data-sprinkler-form-material]") ? (() => {
+        : (selector.startsWith("[data-batch-") || selector.startsWith("[data-learned-") || selector.startsWith("[data-open-correction-") || selector.startsWith("[data-undo-learned") || selector.startsWith("[data-apply-learned") || selector.startsWith("[data-dismiss-learned") || selector.startsWith("[data-retry-learning") || selector === "[data-form-material]" || selector === "[data-sprinkler-form-material]") ? (() => {
           const attribute = selector.slice(1, -1);
           const key = attribute.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
           const html = [...nodes.values()].map(item => item.innerHTML || "").join("");
@@ -145,7 +156,7 @@ export async function voiceAppHarness(available = true, {
   // integration tests explicitly enable the actual async handler with mock API.
   if (!interpretationEnabled) vm.runInContext("interpretVoiceReview = async () => {};", context);
   const evaluate = code => vm.runInContext(code, context);
-  evaluate(`state.user = {displayName:"Greg"}; state.activeJob = {id:"job-1",name:"Linden Ct",status:"In progress"}; state.section = "exterior walls"; renderJob();`);
+  evaluate(`state.user = {id:"user-1",displayName:"Greg"}; state.activeJob = {id:"job-1",name:"Linden Ct",status:"In progress"}; state.section = "exterior walls"; renderJob();`);
   await new Promise(resolve => setTimeout(resolve, 0));
   return {
     node, calls, browserCalls, saved, blobs, api, plugin, evaluate, storage,

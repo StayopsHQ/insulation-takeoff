@@ -14,6 +14,16 @@
 .voice-batch-issue { border-color: #e4b9a0; background: #fff9f5; }
 .voice-batch-issue blockquote { margin: 8px 0; overflow-wrap: anywhere; }
 .voice-batch-issue button { margin: 6px 0; width: 100%; min-height: 44px; }
+.correction-learning-panel p, .learned-correction p { font-size: 13px; overflow-wrap: anywhere; }
+.learning-toggle { display:flex; align-items:center; gap:10px; }
+.learning-toggle input { flex:none; width:22px; height:22px; min-height:22px; margin:0; accent-color:#123354; }
+.learned-correction { border-top:1px solid #d7e0eb; padding:12px 0; margin-top:10px; }
+.learned-correction blockquote { margin:8px 0; padding-left:10px; border-left:3px solid #d7e0eb; overflow-wrap:anywhere; }
+.learned-correction button, .learning-manage-link { min-height:44px; }
+.learned-suggestion { margin:10px 0; padding:12px; border:1px solid #c8d7e7; border-radius:9px; background:#f5f8fc; }
+.learned-suggestion p { font-size:13px; overflow-wrap:anywhere; }
+.learned-suggestion button { min-height:44px; margin:4px 4px 4px 0; }
+.learning-save-status, .learning-storage-notice { color:#52677f; font-size:13px; overflow-wrap:anywhere; }
 * { box-sizing: border-box; }
 :root {
   color-scheme: light;

@@ -30,8 +30,11 @@ CREATE INDEX IF NOT EXISTS user_correction_examples_owner_idx
 
 CREATE TABLE IF NOT EXISTS user_correction_example_observations (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  example_id TEXT NOT NULL REFERENCES user_correction_examples(id) ON DELETE CASCADE,
+  example_id TEXT REFERENCES user_correction_examples(id) ON DELETE SET NULL,
   action_id TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','recorded')),
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, action_id)
 );
