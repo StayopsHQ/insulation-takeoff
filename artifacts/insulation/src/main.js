@@ -359,27 +359,55 @@ function renderDashboard() {
       </div>
       <section id="jobList" class="jobs-list">
       ${state.jobs.length ? state.jobs.map(job => `
-        <button class="jobs-card" data-job="${escapeHtml(job.id)}">
-          <span class="jobs-card-copy">
-            <strong>${escapeHtml(job.name || "Untitled job")}</strong>
-            <span class="jobs-address">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></svg>
-              ${escapeHtml(job.address || [job.builder, job.subdivision, job.lot].filter(Boolean).join(" · ") || "Location not added")}
+        <article class="jobs-card">
+          <button type="button" class="jobs-card-open" data-job="${escapeHtml(job.id)}" aria-label="Open ${escapeHtml(job.name || "untitled job")}">
+            <span class="jobs-card-copy">
+              <strong>${escapeHtml(job.name || "Untitled job")}</strong>
+              <span class="jobs-address">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Z"/><circle cx="12" cy="10" r="2"/></svg>
+                ${escapeHtml(job.address || [job.builder, job.subdivision, job.lot].filter(Boolean).join(" · ") || "Location not added")}
+              </span>
+              <small class="jobs-updated">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6M16 3v6M4 11h16"/></svg>
+                ${job.updatedAt ? `Updated ${escapeHtml(formatDate(job.updatedAt))}` : "No update time"}
+              </small>
             </span>
-            <small class="jobs-updated">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="15" rx="2"/><path d="M8 3v6M16 3v6M4 11h16"/></svg>
-              ${job.updatedAt ? `Updated ${escapeHtml(formatDate(job.updatedAt))}` : "No update time"}
-            </small>
-          </span>
-          <span class="jobs-card-side">
-            ${job.status ? `<span class="jobs-status">${escapeHtml(job.status)}</span>` : ""}
-            <svg class="jobs-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
-          </span>
-        </button>`).join("") : `<p class="jobs-empty">No jobs yet. Create the first takeoff.</p>`}
+            <span class="jobs-card-side">
+              ${job.status ? `<span class="jobs-status">${escapeHtml(job.status)}</span>` : ""}
+              <svg class="jobs-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+            </span>
+          </button>
+          ${job.permission === "owner" ? `<button type="button" class="jobs-delete" data-job-delete="${escapeHtml(job.id)}">Delete job &amp; takeoff</button>` : ""}
+        </article>`).join("") : `<p class="jobs-empty">No jobs yet. Create the first takeoff.</p>`}
       </section>
     </div>`, { jobsLanding: true });
   document.querySelector("#newJob").addEventListener("click", renderNewJob);
   document.querySelectorAll("[data-job]").forEach(node => node.addEventListener("click", () => openJob(node.dataset.job)));
+  document.querySelectorAll("[data-job-delete]").forEach(node => node.addEventListener("click", () => deleteJob(node.dataset.jobDelete)));
+}
+
+async function deleteJob(id) {
+  const job=state.jobs.find(item=>item.id===id);
+  if(!job || job.permission!=="owner") return setMessage("Only the job owner can delete this saved job and takeoff.","error");
+  if(!window.confirm(`Permanently delete “${job.name}”, all its saved takeoff measurements, and its unsaved local recording draft? This cannot be undone.`)) return;
+  try {
+    await api.deleteJob(id);
+    sessionStorage.removeItem(voiceDraftKey(id));
+    state.jobs=state.jobs.filter(item=>item.id!==id);
+    if(state.activeJob?.id===id) {
+      state.activeJob=null;
+      state.entries=[];
+      state.voiceBatch=null;
+      state.voiceTranscript="";
+      state.voiceReviewText="";
+      if(state.takeoffPdfUrl) URL.revokeObjectURL(state.takeoffPdfUrl);
+      state.takeoffPdfUrl=null;
+    }
+    renderDashboard();
+    setMessage(`“${job.name}” and its saved takeoff were deleted.`);
+  } catch(error) {
+    setMessage(error.message || "The job could not be deleted.","error");
+  }
 }
 
 function renderNewJob() {

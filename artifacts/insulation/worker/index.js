@@ -294,7 +294,7 @@ async function createUser(env, { email, password, displayName, role = "member" }
   return { id, email: normalized, displayName: name, role };
 }
 function serializeJob(row) {
-  return { id: row.id, name: row.name, builder: row.builder, subdivision: row.subdivision, lot: row.lot, address: row.address, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at };
+  return { id: row.id, name: row.name, builder: row.builder, subdivision: row.subdivision, lot: row.lot, address: row.address, status: row.status, permission: row.permission || null, createdAt: row.created_at, updatedAt: row.updated_at };
 }
 function serializeMeasurement(row) {
   let parsed = null;
@@ -567,7 +567,7 @@ async function handleApi(request, env, url) {
   if (path === "/api/jobs" && method === "GET") {
     const user = await requireUser(request, env);
     const result = await env.DB.prepare(`
-      SELECT j.* FROM jobs j JOIN job_members jm ON jm.job_id = j.id
+      SELECT j.*,jm.permission FROM jobs j JOIN job_members jm ON jm.job_id = j.id
       WHERE jm.user_id = ? ORDER BY j.updated_at DESC
     `).bind(user.id).all();
     return json({ jobs: (result.results || []).map(serializeJob) });
@@ -588,6 +588,15 @@ async function handleApi(request, env, url) {
   }
 
   const jobMatch = path.match(/^\/api\/jobs\/([^/]+)$/);
+  if (jobMatch && method === "DELETE") {
+    const user = await requireUser(request,env);
+    const id = decodeURIComponent(jobMatch[1]);
+    const permission = await hasJobAccess(env,id,user.id);
+    if (permission !== "owner") throw new HttpError(403,"Only the job owner can delete this saved job and its takeoff.");
+    const result = await env.DB.prepare("DELETE FROM jobs WHERE id=?").bind(id).run();
+    if (!Number(result?.meta?.changes ?? result?.changes ?? 0)) throw new HttpError(404,"Job not found.");
+    return json({ok:true,deletedJobId:id});
+  }
   if (jobMatch && method === "PATCH") {
     const user = await requireUser(request, env);
     const id = decodeURIComponent(jobMatch[1]);

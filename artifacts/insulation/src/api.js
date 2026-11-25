@@ -40,6 +40,7 @@ export const api = {
   listJobs: () => request("/api/jobs"),
   createJob: data => request("/api/jobs", { method: "POST", body: JSON.stringify(data) }),
   updateJob: (id, data) => request(`/api/jobs/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(data) }),
+  deleteJob: id => request(`/api/jobs/${encodeURIComponent(id)}`,{method:"DELETE"}),
   shareJob: (id, data) => request(`/api/jobs/${encodeURIComponent(id)}/members`, { method: "POST", body: JSON.stringify(data) }),
   listMeasurements: jobId => request(`/api/jobs/${encodeURIComponent(jobId)}/measurements`),
   createMeasurement: (jobId, data) => request(`/api/jobs/${encodeURIComponent(jobId)}/measurements`, { method: "POST", body: JSON.stringify(data) }),

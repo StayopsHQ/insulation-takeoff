@@ -127,7 +127,7 @@ export async function voiceAppHarness(available = true, {
           item.dataset.saveFormQuantity = id;
           return item;
         })
-        : (selector.startsWith("[data-batch-") || selector.startsWith("[data-learned-") || selector.startsWith("[data-open-correction-") || selector.startsWith("[data-undo-learned") || selector.startsWith("[data-apply-learned") || selector.startsWith("[data-dismiss-learned") || selector.startsWith("[data-retry-learning") || selector === "[data-form-material]" || selector === "[data-sprinkler-form-material]") ? (() => {
+        : (selector.startsWith("[data-batch-") || selector.startsWith("[data-job") || selector.startsWith("[data-learned-") || selector.startsWith("[data-open-correction-") || selector.startsWith("[data-undo-learned") || selector.startsWith("[data-apply-learned") || selector.startsWith("[data-dismiss-learned") || selector.startsWith("[data-retry-learning") || selector === "[data-form-material]" || selector === "[data-sprinkler-form-material]") ? (() => {
           const attribute = selector.slice(1, -1);
           const key = attribute.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
           const html = [...nodes.values()].map(item => item.innerHTML || "").join("");
@@ -140,7 +140,7 @@ export async function voiceAppHarness(available = true, {
       activeElement: null
     },
     window: { addEventListener() {}, confirm: () => true },
-    navigator: {}, sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
+    navigator: {}, sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     fetch: async path => ({
       ok: path === "/takeoff-form.pdf",
       async arrayBuffer() { return formBytes; }
