@@ -1,12 +1,13 @@
 import { batchReadyItems, batchIndividuallyReadyItems } from "./voiceBatch.js";
 import { renderTakeoffTotals } from "./takeoffTotalsView.js";
 import { describeCorrectionSnapshot } from "./correctionLearning.js";
+import { renderChoiceField } from "./choiceField.js";
 
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const BATCH_SECTIONS = ["exterior walls", "basement exterior", "party walls", "attic", "slopes", "band joists", "batt ceilings", "garage ceiling", "garage walls", "cathedral ceiling", "flat roof", "baffles", "sill", "caulk", "foam"];
 const options = selected => `<option value="">Choose section…</option>${BATCH_SECTIONS.map(section => `<option value="${section}"${section === selected ? " selected" : ""}>${section}</option>`).join("")}`;
 
-export function renderVoiceBatchReview(batch) {
+export function renderVoiceBatchReview(batch,choiceDrafts={}) {
   if (!batch) return "";
   const ready = new Set(batchReadyItems(batch).map(item => item.id));
   const individual = new Set(batchIndividuallyReadyItems(batch).map(item => item.id));
@@ -67,10 +68,17 @@ export function renderVoiceBatchReview(batch) {
       </li>`).join("")}</ol></section>`).join("")}
     ${batch.issues.filter(issue => !issue.resolved).map(issue => `<section class="voice-batch-issue">
       <h4>${batch.interpreter === "gpt" ? "Clarify this item" : "Resolve this correction only"}</h4><blockquote>${escape(issue.text)}</blockquote><p>${escape(issue.reason)}</p>
-      <label>Measurement to correct<select id="batchTarget-${issue.id}">
-        <option value="">Choose measurement…</option>
-        ${batch.items.filter(item => !item.saved && (!issue.section || item.section === issue.section)).map(item => `<option value="${item.id}">${escape(`${item.section || "Unassigned"} — ${item.text}`)}</option>`).join("")}
-      </select></label>
+      ${(()=>{
+        const id=`batchTarget-${issue.id}`;
+        const candidates=batch.items.filter(item=>!item.saved&&(!issue.section||item.section===issue.section));
+        const available=new Set(candidates.map(item=>item.id));
+        const selected=available.has(choiceDrafts[id])?choiceDrafts[id]:"";
+        return renderChoiceField({
+          id,label:"Measurement to correct",
+          options:candidates.map(item=>({value:item.id,label:`${item.section||"Unassigned"} — ${item.text}`})),
+          selected,placeholder:"Choose measurement…"
+        });
+      })()}
       <label>Complete final measurement<textarea id="batchFinal-${issue.id}" rows="3" placeholder="Enter the complete final measurement, not just the correction"></textarea></label>
       <button type="button" data-batch-resolve="${issue.id}">Apply to draft</button>
       <button type="button" data-batch-ignore="${issue.id}">Keep original measurement</button>

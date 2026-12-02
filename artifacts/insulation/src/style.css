@@ -24,6 +24,21 @@
 .learned-suggestion p { font-size:13px; overflow-wrap:anywhere; }
 .learned-suggestion button { min-height:44px; margin:4px 4px 4px 0; }
 .learning-save-status, .learning-storage-notice { color:#52677f; font-size:13px; overflow-wrap:anywhere; }
+.choice-field { min-width:0; padding:0; margin:10px 0; border:0; }
+.choice-field legend { padding:0; margin:0 0 7px; color:#20354c; font-size:14px; font-weight:650; }
+.choice-options { display:flex; flex-wrap:wrap; gap:8px; min-width:0; }
+.choice-option { position:relative; display:inline-flex; min-width:0; max-width:100%; margin:0; cursor:pointer; }
+.choice-radio { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; clip-path:inset(50%); border:0; }
+.choice-chip { display:flex; min-width:72px; min-height:44px; align-items:center; justify-content:space-between; gap:8px; padding:9px 12px; border:1px solid #aab9c9; border-radius:9px; color:#18334f; background:#f6f8fb; font-size:14px; font-weight:600; line-height:1.35; overflow-wrap:anywhere; transition:color .12s ease,background .12s ease,border-color .12s ease,box-shadow .12s ease; }
+.choice-radio:checked + .choice-chip { border-color:#102f55; color:#fff; background:#102f55; box-shadow:inset 0 0 0 1px #102f55; }
+.choice-radio:focus-visible + .choice-chip { outline:3px solid #3b82f6; outline-offset:2px; }
+.choice-check { width:1em; min-width:1em; font-weight:800; text-align:center; }
+.choice-prompt { margin:6px 0 0; color:#68798b; font-size:12px; }
+.choice-field:disabled { opacity:.55; }
+.choice-field:disabled .choice-option { cursor:not-allowed; }
+.select-choice-field { display:block; min-width:0; margin:10px 0; }
+.choice-clear { min-height:40px; margin:4px 0 10px; padding:6px 10px; border:1px solid #9eafc1; border-radius:8px; color:#24425f; background:#fff; font-size:13px; font-weight:600; }
+.choice-clear:hover { background:#eef3f8; }
 * { box-sizing: border-box; }
 :root {
   color-scheme: light;
@@ -289,6 +304,8 @@ textarea { resize: vertical; }
 .jobs-chevron { width: 20px; height: 20px; flex: none; fill: none; stroke: #172033; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .jobs-empty { max-width: 1000px; margin: 0; padding: 24px; border: 1px dashed #cbd5e1; border-radius: 12px; color: #64748b; background: #f8fafc; }
 @media (max-width: 700px) {
+  .choice-option { flex:1 1 calc(50% - 8px); }
+  .choice-chip { width:100%; min-height:46px; }
   .jobs-topbar { grid-template-columns: 44px minmax(0, 1fr) auto; gap: 7px; padding: 0 14px; }
   .jobs-logo-wrap { width: 34px; height: 44px; }
   .jobs-brand { gap: 7px; }

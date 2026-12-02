@@ -12,6 +12,7 @@ import { renderTakeoffTotals } from "./takeoffTotalsView.js";
 import { interpretedVoiceBatch, refreshInterpretedReview, measurementText } from "./interpretedBatch.js";
 import { formRowChoices, resolveFormRow } from "./takeoffFormRows.js";
 import { batchItemSnapshot, makeCorrectionExample, correctionSnapshot, describeCorrectionSnapshot } from "./correctionLearning.js";
+import { renderChoiceField, readChoiceValue } from "./choiceField.js";
 
 const app = document.querySelector("#app");
 const state = {
@@ -21,7 +22,7 @@ const state = {
   pendingVoiceCorrection: null, voiceQueue: Promise.resolve(),
   voiceStarting: false, voiceReviewOpen: false, voiceReviewText: "", voiceReviewProcessed: false,
   voiceContext: null, voiceElapsedMs: 0, voiceTickStartedAt: null, manualDraft: "",
-  voiceSaveProgress: 0, voiceSaveProgressText: "",
+  voiceSaveProgress: 0, voiceSaveProgressText: "", choiceDrafts:{},
   voiceBatch: null,
   correctionLearning: { available:null, enabled:true, examples:[], loading:false },
   correctionLearningPanelOpen:false,
@@ -70,6 +71,18 @@ const setMessage = (message, type = "info") => {
   }
 };
 const button = (label, id, klass = "") => `<button id="${id}" class="${klass}">${label}</button>`;
+function choiceSelection(key,options,fallback="") {
+  const available=new Set(options.map(String));
+  const value=state.choiceDrafts[key] ?? fallback;
+  if(value && !available.has(String(value))) {
+    delete state.choiceDrafts[key];
+    return "";
+  }
+  return value || "";
+}
+function selectedChoice(selector,key) {
+  return readChoiceValue(selector,document) || state.choiceDrafts[key] || "";
+}
 
 function renderShell(content, { jobsLanding = false } = {}) {
   app.innerHTML = `
@@ -445,6 +458,7 @@ async function openJob(id) {
     state.takeoffPdfUrl = null;
     const job = state.jobs.find(item => item.id === id) || (await api.listJobs()).jobs.find(item => item.id === id);
     if (!job) throw new Error("Job not found.");
+    state.choiceDrafts={};
     state.activeJob = job;
     state.section = null;
     state.material = null;
@@ -543,7 +557,11 @@ function renderJob() {
             <h3>Share this job</h3>
             <p>Give another registered team account access.</p>
             <label>Team member email<input id="shareEmail" type="email" placeholder="greg@example.com"></label>
-            <label>Permission<select id="sharePermission"><option value="editor">Can edit</option><option value="viewer">View only</option></select></label>
+            ${renderChoiceField({
+              id:"sharePermission",label:"Permission",
+              options:[{value:"editor",label:"Can edit"},{value:"viewer",label:"View only"}],
+              selected:state.choiceDrafts.sharePermission||"editor"
+            })}
             ${button("Share job", "shareJob", "secondary")}
           </section>
           <div class="action-row">
@@ -641,8 +659,23 @@ function renderJob() {
   document.querySelectorAll("[data-saved-addon]").forEach(node =>
     node.addEventListener("change", () => saveAddOnInclusion(node.dataset.savedAddon, node.checked))
   );
+  document.querySelectorAll("[data-choice-name]").forEach(node =>
+    node.addEventListener("change",event=>{state.choiceDrafts[event.target.dataset.choiceName]=event.target.value;})
+  );
+  document.querySelector("#voiceBatchReview")?.addEventListener("change",event=>{
+    if(event.target?.dataset?.choiceName)state.choiceDrafts[event.target.dataset.choiceName]=event.target.value;
+  });
   document.querySelectorAll("[data-sprinkler-form-material]").forEach(node =>
     node.addEventListener("change", () => saveFormMaterial(node.dataset.sprinklerFormMaterial, node.value, true))
+  );
+  document.querySelectorAll("[data-form-material-clear]").forEach(node =>
+    node.addEventListener("click",()=>{
+      delete state.choiceDrafts[`form-material-${node.dataset.formMaterialClear}`];
+      saveFormMaterial(node.dataset.formMaterialClear,"");
+    })
+  );
+  document.querySelectorAll("[data-sprinkler-material-clear]").forEach(node =>
+    node.addEventListener("click",()=>saveFormMaterial(node.dataset.sprinklerMaterialClear,"",true))
   );
   renderBatchReview();
   updateRecordingControls();
@@ -697,12 +730,12 @@ function renderVoiceCorrection() {
       <label>Final measurement text
         <textarea id="correctionFinalText" rows="2" placeholder="Enter only the final version, for example: 26 by 8"></textarea>
       </label>
-      <label>Earlier entry to replace
-        <select id="correctionTarget">
-          <option value="">Choose an earlier measurement…</option>
-          ${state.entries.map(entry => `<option value="${escapeHtml(entry.id)}">${escapeHtml(`${entry.section || "Unassigned"} — ${entry.rawTranscript || entry.message || entry.id}`)}</option>`).join("")}
-        </select>
-      </label>
+      ${renderChoiceField({
+        id:"correctionTarget",label:"Earlier entry to replace",
+        options:state.entries.map(entry=>({value:entry.id,label:`${entry.section||"Unassigned"} — ${entry.rawTranscript||entry.message||entry.id}`})),
+        selected:choiceSelection("correctionTarget",state.entries.map(entry=>entry.id)),
+        placeholder:"Choose an earlier measurement…"
+      })}
       <div class="action-row">
         ${button("Replace selected entry", "correctReplace")}
         ${button("Add as a new entry", "correctNew", "primary")}
@@ -817,18 +850,27 @@ function renderEntries() {
       ${quantity != null ? `<p class="quantity">${parsed.manualQuantity != null ? "Form quantity (manual): " : ""}${escapeHtml(quantity)} ${escapeHtml(unit)}</p>` : ""}
       ${parsed.sprinklerInsulation != null ? `<small>Sprinkler insulation: ${escapeHtml(parsed.sprinklerInsulation)} sq ft · Blown: ${escapeHtml(parsed.blownInsulation)} sq ft</small>` : ""}
       ${!calculated && entry.message ? `<small class="entry-message">${escapeHtml(entry.message)}</small>` : ""}
-      <label>Original form material row
-        <select data-form-material="${id}">
-          <option value="">Choose the exact printed material…</option>
-          ${formRowChoices(entry).map(row => `<option value="${escapeHtml(row.id)}"${resolveFormRow(entry)?.id === row.id ? " selected" : ""}>${escapeHtml(`${row.section} · ${row.material}`)}</option>`).join("")}
-        </select>
-      </label>
-      ${parsed.sprinklerInsulation > 0 ? `<label>Sprinkler material on original form
-        <select data-sprinkler-form-material="${id}">
-          <option value="">Choose R-38 or R-49…</option>
-          ${["R-38", "R-49"].map(material => `<option${parsed.sprinklerFormMaterial === material ? " selected" : ""}>${material}</option>`).join("")}
-        </select>
-      </label>` : ""}
+      ${(() => {
+        const rows=formRowChoices(entry);
+        const inferredRow=rows.length===1?null:resolveFormRow(entry);
+        const selected=choiceSelection(`form-material-${id}`,rows.map(row=>row.id),entry.parsed?.formMaterialId||inferredRow?.id||"");
+        return `${renderChoiceField({
+          id:`form-material-${id}`,label:"Original form material row",
+          options:rows.map(row=>({value:row.id,label:`${row.section} · ${row.material}`})),
+          selected,placeholder:"Choose the exact printed material…",
+          data:{"data-form-material":id}
+        })}
+        ${entry.parsed?.formMaterialId?`<button type="button" class="choice-clear" data-form-material-clear="${id}">Clear saved row choice</button>`:""}`;
+      })()}
+      ${parsed.sprinklerInsulation > 0 ? `
+        ${renderChoiceField({
+          id:`sprinkler-material-${id}`,label:"Sprinkler material on original form",
+          options:["R-38","R-49"].map(material=>({value:material,label:material})),
+          selected:parsed.sprinklerFormMaterial||"",placeholder:"Choose R-38 or R-49…",
+          data:{"data-sprinkler-form-material":id}
+        })}
+        ${parsed.sprinklerFormMaterial?`<button type="button" class="choice-clear" data-sprinkler-material-clear="${id}">Clear sprinkler material</button>`:""}
+      ` : ""}
       <details class="entry-form-override">
         <summary>Adjust quantity for form (optional)</summary>
         <label>Quantity
@@ -1064,9 +1106,14 @@ async function saveFormMaterial(id, materialId, sprinkler = false) {
   try {
     const result = await api.updateMeasurement(id, { parsed });
     state.entries = state.entries.map(item => item.id === id ? result.measurement : item);
+    delete state.choiceDrafts[sprinkler?`sprinkler-material-${id}`:`form-material-${id}`];
     renderJob();
     setMessage("Original form material selection saved. Calculated quantity is unchanged.");
-  } catch (error) { setMessage(error.message, "error"); }
+  } catch (error) {
+    delete state.choiceDrafts[sprinkler?`sprinkler-material-${id}`:`form-material-${id}`];
+    renderJob();
+    setMessage(error.message, "error");
+  }
 }
 
 async function saveAddOnInclusion(id, include) {
@@ -1083,10 +1130,11 @@ async function saveAddOnInclusion(id, include) {
 
 async function shareJob() {
   const email = document.querySelector("#shareEmail").value.trim();
-  const permission = document.querySelector("#sharePermission").value;
+  const permission = selectedChoice("#sharePermission","sharePermission") || "editor";
   if (!email) return setMessage("Enter the registered team member's email.", "error");
   try {
     await api.shareJob(state.activeJob.id, { email, permission });
+    delete state.choiceDrafts.sharePermission;
     document.querySelector("#shareEmail").value = "";
     setMessage(`Job shared with ${email}.`);
   } catch (error) { setMessage(error.message, "error"); }
@@ -1563,7 +1611,16 @@ async function processVoiceReview() {
 function renderBatchReview() {
   const container = document.querySelector("#voiceBatchReview");
   if (!container) return;
-  container.innerHTML = renderVoiceBatchReview(state.voiceBatch);
+  const validIssues=new Map((state.voiceBatch?.issues||[]).filter(issue=>!issue.resolved).map(issue=>[
+    `batchTarget-${issue.id}`,
+    new Set((state.voiceBatch.items||[]).filter(item=>!item.saved&&(!issue.section||item.section===issue.section)).map(item=>item.id))
+  ]));
+  for(const key of Object.keys(state.choiceDrafts)) {
+    if(!key.startsWith("batchTarget-"))continue;
+    const available=validIssues.get(key);
+    if(!available||!available.has(state.choiceDrafts[key]))delete state.choiceDrafts[key];
+  }
+  container.innerHTML = renderVoiceBatchReview(state.voiceBatch,state.choiceDrafts);
   document.querySelectorAll("[data-open-correction-learning]").forEach(node => node.addEventListener("click", openCorrectionLearningPanel));
   document.querySelectorAll("[data-undo-learned]").forEach(node => node.addEventListener("click", () => undoLearnedCorrection(node.dataset.undoLearned)));
   document.querySelectorAll("[data-apply-learned]").forEach(node => node.addEventListener("click", () => applyLearnedSuggestion(node.dataset.applyLearned)));
@@ -1769,7 +1826,7 @@ async function resolveBatchIssue(id, keepOriginal = false) {
     issue.resolved = true;
     issue.resolution = "Kept original measurement";
   } else {
-    const targetId = document.querySelector(`#batchTarget-${id}`)?.value;
+    const targetId = selectedChoice(`#batchTarget-${id}`,`batchTarget-${id}`);
     const item = state.voiceBatch.items.find(item => item.id === targetId && !item.saved && (!issue.section || item.section === issue.section));
     const text = document.querySelector(`#batchFinal-${id}`)?.value.trim();
     if (!item || !text) return setMessage("Choose a draft measurement and enter its complete final text.", "info");
@@ -1785,6 +1842,7 @@ async function resolveBatchIssue(id, keepOriginal = false) {
     item.corrections.push({ utterance: issue.text, previousText, finalText: text });
     issue.resolved = true;
     issue.targetId = item.id;
+    delete state.choiceDrafts[`batchTarget-${id}`];
     await captureHumanCorrection(item,before);
   }
   state.voiceReviewProcessed = state.voiceBatch.items.length > 0 &&
@@ -1881,7 +1939,7 @@ async function applyVoiceCorrection(action) {
   if (!correction) return;
   if (!finalText) return setMessage("Enter the final measurement text before applying this correction.", "error");
 
-  const targetId = action === "replace" ? document.querySelector("#correctionTarget")?.value : null;
+  const targetId = action === "replace" ? selectedChoice("#correctionTarget","correctionTarget") : null;
   const target = targetId ? state.entries.find(entry => entry.id === targetId) : null;
   if (action === "replace" && !target) return setMessage("Choose the earlier entry to replace.", "error");
 
@@ -1921,6 +1979,7 @@ async function applyVoiceCorrection(action) {
     if (parsed.parsed?.material) state.material = parsed.parsed.material;
     if (correction.fromVoiceReview) state.voiceReviewProcessed = true;
     state.pendingVoiceCorrection = null;
+    delete state.choiceDrafts.correctionTarget;
     persistVoiceDraft();
     renderJob();
     setMessage(successMessage);

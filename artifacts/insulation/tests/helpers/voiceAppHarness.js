@@ -12,6 +12,7 @@ import { renderTakeoffTotals } from "../../src/takeoffTotalsView.js";
 import { formRowChoices, resolveFormRow } from "../../src/takeoffFormRows.js";
 import { interpretedVoiceBatch, refreshInterpretedReview, measurementText } from "../../src/interpretedBatch.js";
 import * as learning from "../../src/correctionLearning.js";
+import { renderChoiceField, readChoiceValue } from "../../src/choiceField.js";
 
 // Exercises actual main.js click handlers without network, microphone, Apple SDK
 // or real storage. This is not a substitute for an iPhone hardware test.
@@ -80,6 +81,11 @@ export async function voiceAppHarness(available = true, {
       throw new Error("Private correction learning storage is not enabled yet.");
     },
     async logout() { calls.push("logout"); return {ok:true}; },
+    async shareJob(jobId,payload) {
+      calls.push("share");
+      api.lastShare={jobId,...structuredClone(payload)};
+      return {ok:true};
+    },
     async interpretTranscript(jobId, transcript, section) {
       calls.push("interpret");
       api.lastInterpretation = { jobId, transcript, section };
@@ -109,7 +115,7 @@ export async function voiceAppHarness(available = true, {
     }
   };
   context = vm.createContext({
-    ...parser, ...session, ...native, ...batch, ...learning, interpretedVoiceBatch, refreshInterpretedReview, measurementText, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, api,
+    ...parser, ...session, ...native, ...batch, ...learning, interpretedVoiceBatch, refreshInterpretedReview, measurementText, renderVoiceBatchReview, renderTakeoffTotals, formRowChoices, resolveFormRow, renderVoiceTakeoff, renderChoiceField, readChoiceValue, api,
     createBrowserVoiceRecorder: options => createBrowserVoiceRecorder({
       ...options,
       mediaDevices: browserCaptureSupported ? mediaDevices : {},
@@ -127,7 +133,7 @@ export async function voiceAppHarness(available = true, {
           item.dataset.saveFormQuantity = id;
           return item;
         })
-        : (selector.startsWith("[data-batch-") || selector.startsWith("[data-job") || selector.startsWith("[data-learned-") || selector.startsWith("[data-open-correction-") || selector.startsWith("[data-undo-learned") || selector.startsWith("[data-apply-learned") || selector.startsWith("[data-dismiss-learned") || selector.startsWith("[data-retry-learning") || selector === "[data-form-material]" || selector === "[data-sprinkler-form-material]") ? (() => {
+        : (selector.startsWith("[data-batch-") || selector.startsWith("[data-job") || selector.startsWith("[data-learned-") || selector.startsWith("[data-open-correction-") || selector.startsWith("[data-undo-learned") || selector.startsWith("[data-apply-learned") || selector.startsWith("[data-dismiss-learned") || selector.startsWith("[data-retry-learning") || selector === "[data-form-material]" || selector === "[data-sprinkler-form-material]" || selector === "[data-choice-name]") ? (() => {
           const attribute = selector.slice(1, -1);
           const key = attribute.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
           const html = [...nodes.values()].map(item => item.innerHTML || "").join("");
