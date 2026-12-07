@@ -29,6 +29,13 @@ export async function voiceAppHarness(available = true, {
   const saved = [];
   const blobs = [];
   const storage = new Map();
+  const historyUpdates = [];
+  const windowShim = {
+    addEventListener() {},
+    confirm: () => true,
+    location: { href: "https://takeoff.test/" },
+    history: { replaceState(...args) { historyUpdates.push(args); } }
+  };
   let run = 0;
   let snapshot = {};
   let context;
@@ -81,6 +88,32 @@ export async function voiceAppHarness(available = true, {
       throw new Error("Private correction learning storage is not enabled yet.");
     },
     async logout() { calls.push("logout"); return {ok:true}; },
+    async passwordRecoveryStatus() {
+      calls.push("password-recovery-status");
+      return { available: Boolean(api.recoveryAvailable) };
+    },
+    async requestPasswordReset(email) {
+      calls.push("password-reset-request");
+      api.lastRecoveryEmail = email;
+      if (api.failRecoveryRequest) throw new Error("Password recovery email is not configured. No email was sent.");
+      return { ok:true, message:"If the address belongs to a verified account, password reset instructions will be sent." };
+    },
+    async completePasswordReset(token, password) {
+      calls.push("password-reset-complete");
+      api.lastReset = { token, password };
+      if (api.failPasswordReset) throw new Error("This link is invalid or expired.");
+      return { ok:true, message:"Password updated. Sign in with your new password." };
+    },
+    async requestEmailVerification(email) {
+      calls.push("email-verification-request");
+      api.lastVerificationEmail = email;
+      return { ok:true, message:"If the address belongs to an account, email verification instructions will be sent." };
+    },
+    async confirmEmailVerification(token) {
+      calls.push("email-verification-confirm");
+      api.lastVerificationToken = token;
+      return { ok:true, message:"Email verified. You can now request a password reset." };
+    },
     async shareJob(jobId,payload) {
       calls.push("share");
       api.lastShare={jobId,...structuredClone(payload)};
@@ -145,15 +178,18 @@ export async function voiceAppHarness(available = true, {
         })() : [],
       activeElement: null
     },
-    window: { addEventListener() {}, confirm: () => true },
+    window: windowShim,
     navigator: {}, sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key) },
     fetch: async path => ({
       ok: path === "/takeoff-form.pdf",
       async arrayBuffer() { return formBytes; }
     }),
     Blob,
-    URL: { createObjectURL: blob => { blobs.push(blob); return "blob:takeoff-test"; }, revokeObjectURL() {} },
-    setInterval: () => 1, clearInterval() {}, console, Date
+    URL: Object.assign(class extends URL {}, {
+      createObjectURL: blob => { blobs.push(blob); return "blob:takeoff-test"; },
+      revokeObjectURL() {}
+    }),
+    setInterval: () => 1, clearInterval() {}, console, Date, URLSearchParams
   });
   const source = (await readFile(new URL("../../src/main.js", import.meta.url), "utf8"))
     .replace(/^import .*;\n/gm, "").replace(/bootstrap\(\);\s*$/, "");
@@ -165,7 +201,7 @@ export async function voiceAppHarness(available = true, {
   evaluate(`state.user = {id:"user-1",displayName:"Greg"}; state.activeJob = {id:"job-1",name:"Linden Ct",status:"In progress"}; state.section = "exterior walls"; renderJob();`);
   await new Promise(resolve => setTimeout(resolve, 0));
   return {
-    node, calls, browserCalls, saved, blobs, api, plugin, evaluate, storage,
+    node, calls, browserCalls, saved, blobs, api, plugin, evaluate, storage, historyUpdates, window:windowShim,
     async click(id) { await node(`#${id}`).events.click(); await evaluate("state.voiceQueue"); },
     async emit(event) {
       snapshot = event;

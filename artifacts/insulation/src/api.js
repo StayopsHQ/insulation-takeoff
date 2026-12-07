@@ -36,6 +36,19 @@ export const api = {
   setup: data => request("/api/setup", { method: "POST", body: JSON.stringify(data) }),
   login: data => request("/api/login", { method: "POST", body: JSON.stringify(data) }),
   logout: () => request("/api/logout", { method: "POST" }),
+  passwordRecoveryStatus: () => request("/api/password-recovery/status"),
+  requestPasswordReset: email => request("/api/password-reset/request", {
+    method: "POST", body: JSON.stringify({ email })
+  }),
+  completePasswordReset: (token, password) => request("/api/password-reset/complete", {
+    method: "POST", body: JSON.stringify({ token, password })
+  }),
+  requestEmailVerification: email => request("/api/email-verification/request", {
+    method: "POST", body: JSON.stringify({ email })
+  }),
+  confirmEmailVerification: token => request("/api/email-verification/confirm", {
+    method: "POST", body: JSON.stringify({ token })
+  }),
   createUser: data => request("/api/users", { method: "POST", body: JSON.stringify(data) }),
   listJobs: () => request("/api/jobs"),
   createJob: data => request("/api/jobs", { method: "POST", body: JSON.stringify(data) }),

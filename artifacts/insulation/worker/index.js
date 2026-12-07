@@ -71,6 +71,133 @@ function base64url(bytes) {
 async function sha256(value) {
   return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(value))));
 }
+const EMAIL_ACTION_WINDOW_MS = 60 * 60 * 1000;
+const EMAIL_ACTION_EMAIL_LIMIT = 5;
+const EMAIL_ACTION_IP_LIMIT = 20;
+const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+const RESET_REQUEST_MESSAGE = "If the address belongs to a verified account and email delivery is available, password reset instructions will be sent.";
+const VERIFICATION_REQUEST_MESSAGE = "If the address belongs to an account and email delivery is available, verification instructions will be sent.";
+function emailDeliveryConfig(request, env) {
+  const from = String(env.RESEND_FROM || "").trim();
+  const address = from.match(/<([^<>]+)>/)?.[1] || from;
+  if (!env.RESEND_API_KEY || !validEmail(address)) return null;
+  let appUrl;
+  try {
+    appUrl = new URL(String(env.APP_BASE_URL || ""));
+    if (appUrl.protocol !== "https:" || appUrl.username || appUrl.password ||
+        appUrl.search || appUrl.hash || appUrl.pathname !== "/") return null;
+    if (appUrl.origin !== new URL(request.url).origin) return null;
+  } catch { return null; }
+  const senderDomain = address.slice(address.lastIndexOf("@") + 1).toLowerCase();
+  const verifiedDomain = String(env.RESEND_VERIFIED_DOMAIN || "").trim().toLowerCase();
+  if (!verifiedDomain || senderDomain !== verifiedDomain) return null;
+  return { from, address, senderDomain, baseUrl: appUrl.origin };
+}
+async function resendDomainIsVerified(env, expectedDomain) {
+  try {
+    const response = await fetch("https://api.resend.com/domains?limit=100", {
+      headers: { Authorization: `Bearer ${env.RESEND_API_KEY}` },
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) return false;
+    const payload = await response.json();
+    return (payload.data || []).some(domain =>
+      String(domain.name || "").toLowerCase() === expectedDomain &&
+      String(domain.status || "").toLowerCase() === "verified" &&
+      String(domain.capabilities?.sending || "").toLowerCase() === "enabled"
+    );
+  } catch {
+    return false;
+  }
+}
+async function sendResendEmail(env, { from, to, subject, text, html, idempotencyKey }) {
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${env.RESEND_API_KEY}`,
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey
+      },
+      body: JSON.stringify({ from, to: [to], subject, text, html }),
+      signal: AbortSignal.timeout(8000)
+    });
+    return { ok: response.ok, status: response.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+async function emailActionRateLimit(request, env, email, purpose) {
+  const keys = {
+    ip: await sha256(`email-action-ip:${requestIp(request)}`),
+    email: await sha256(`email-action-email:${normalizeEmail(email)}`)
+  };
+  const now = Date.now();
+  const since = new Date(now - EMAIL_ACTION_WINDOW_MS).toISOString();
+  await env.DB.prepare("DELETE FROM email_action_rate_limits WHERE created_at < ?")
+    .bind(new Date(now - 86400000).toISOString()).run();
+  const counts = await env.DB.prepare(`
+    SELECT
+      SUM(CASE WHEN ip_hash = ? THEN 1 ELSE 0 END) AS ip_count,
+      SUM(CASE WHEN email_hash = ? THEN 1 ELSE 0 END) AS email_count
+    FROM email_action_rate_limits WHERE created_at > ?
+  `).bind(keys.ip, keys.email, since).first();
+  if (Number(counts?.ip_count || 0) >= EMAIL_ACTION_IP_LIMIT ||
+      Number(counts?.email_count || 0) >= EMAIL_ACTION_EMAIL_LIMIT) {
+    throw new HttpError(429, "Too many recovery requests. Wait an hour and try again.");
+  }
+  await env.DB.prepare(`
+    INSERT INTO email_action_rate_limits (id,ip_hash,email_hash,purpose,created_at) VALUES (?,?,?,?,?)
+  `).bind(makeId(), keys.ip, keys.email, purpose, nowIso()).run();
+}
+async function createEmailActionToken(env, userId, purpose, ttlMs) {
+  const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const tokenHash = await sha256(token);
+  const now = Date.now();
+  const createdAt = new Date(now).toISOString();
+  const expiresAt = new Date(now + ttlMs).toISOString();
+  await env.DB.prepare("DELETE FROM email_action_tokens WHERE expires_at <= ?").bind(createdAt).run();
+  await env.DB.prepare(`
+    INSERT INTO email_action_tokens (token_hash,user_id,purpose,created_at,expires_at)
+    VALUES (?,?,?,?,?)
+  `).bind(tokenHash, userId, purpose, createdAt, expiresAt).run();
+  return { token, tokenHash };
+}
+function emailActionLink(baseUrl, purpose, token) {
+  const action = purpose === "password_reset" ? "reset" : "verify";
+  return `${baseUrl}/#${action}=${encodeURIComponent(token)}`;
+}
+async function sendPasswordResetEmail(env, user, config) {
+  const { token, tokenHash } = await createEmailActionToken(env, user.id, "password_reset", PASSWORD_RESET_TTL_MS);
+  const link = emailActionLink(config.baseUrl, "password_reset", token);
+  const delivery = await sendResendEmail(env, {
+    from: config.from,
+    to: user.email,
+    subject: "Reset your Insulation Takeoff password",
+    text: `Use this single-use link within 30 minutes to set a new password: ${link}\n\nIf you did not request this, you can ignore this email.`,
+    html: `<p>Use this single-use link within 30 minutes to set a new password:</p><p><a href="${link}">Reset password</a></p><p>If you did not request this, you can ignore this email.</p>`,
+    idempotencyKey: `password-reset-${tokenHash}`
+  });
+  if (!delivery.ok) {
+    console.error("Resend password-reset delivery failed.", { status: delivery.status });
+  }
+}
+async function sendEmailVerification(env, user, config) {
+  const { token, tokenHash } = await createEmailActionToken(env, user.id, "email_verification", EMAIL_VERIFICATION_TTL_MS);
+  const link = emailActionLink(config.baseUrl, "email_verification", token);
+  const delivery = await sendResendEmail(env, {
+    from: config.from,
+    to: user.email,
+    subject: "Verify your Insulation Takeoff email",
+    text: `Use this link within 24 hours to verify your email address: ${link}\n\nIf you did not request this, you can ignore this email.`,
+    html: `<p>Use this link within 24 hours to verify your email address:</p><p><a href="${link}">Verify email</a></p><p>If you did not request this, you can ignore this email.</p>`,
+    idempotencyKey: `email-verification-${tokenHash}`
+  });
+  if (!delivery.ok) {
+    console.error("Resend email-verification delivery failed.", { status: delivery.status });
+  }
+}
 function secureCookie(request, token, maxAge) {
   const nativeOrigin = request.headers.get("Origin") === NATIVE_APP_ORIGIN;
   const secure = new URL(request.url).protocol === "https:" || nativeOrigin ? "; Secure" : "";
@@ -293,6 +420,127 @@ async function createUser(env, { email, password, displayName, role = "member" }
   }
   return { id, email: normalized, displayName: name, role };
 }
+function emailActionUnavailableMessage(action) {
+  return action === "password_reset"
+    ? "Password recovery email is not configured. No email was sent."
+    : "Email verification is not configured. No email was sent.";
+}
+function invalidEmailActionLinkMessage() {
+  return "This link is invalid or expired. Request a new link and try again.";
+}
+async function getRecoveryStatus(request, env) {
+  const config = emailDeliveryConfig(request, env);
+  return json({
+    available: Boolean(config),
+    requiresVerifiedEmail: true,
+    provider: "Resend"
+  });
+}
+async function requestPasswordReset(request, env) {
+  const generic = { ok: true, message: RESET_REQUEST_MESSAGE };
+  const body = await bodyJson(request);
+  const email = normalizeEmail(body.email);
+  if (!validEmail(email) || email.length > 254) return json(generic, 202);
+  const config = emailDeliveryConfig(request, env);
+  if (!config) throw new HttpError(503, emailActionUnavailableMessage("password_reset"));
+  await emailActionRateLimit(request, env, email, "password_reset");
+  if (!await resendDomainIsVerified(env, config.senderDomain)) {
+    throw new HttpError(503, emailActionUnavailableMessage("password_reset"));
+  }
+  const user = await env.DB.prepare(`
+    SELECT id,email FROM users WHERE email=? COLLATE NOCASE AND email_verified_at IS NOT NULL
+  `).bind(email).first();
+  if (user) await sendPasswordResetEmail(env, user, config);
+  return json(generic, 202);
+}
+async function requestEmailVerification(request, env) {
+  const generic = { ok: true, message: VERIFICATION_REQUEST_MESSAGE };
+  const body = await bodyJson(request);
+  const email = normalizeEmail(body.email);
+  if (!validEmail(email) || email.length > 254) return json(generic, 202);
+  const config = emailDeliveryConfig(request, env);
+  if (!config) throw new HttpError(503, emailActionUnavailableMessage("email_verification"));
+  await emailActionRateLimit(request, env, email, "email_verification");
+  if (!await resendDomainIsVerified(env, config.senderDomain)) {
+    throw new HttpError(503, emailActionUnavailableMessage("email_verification"));
+  }
+  const user = await env.DB.prepare(`
+    SELECT id,email,email_verified_at AS emailVerifiedAt FROM users WHERE email=? COLLATE NOCASE
+  `).bind(email).first();
+  if (user && !user.emailVerifiedAt) await sendEmailVerification(env, user, config);
+  return json(generic, 202);
+}
+async function confirmEmailVerification(env, token) {
+  if (typeof token !== "string" || token.length < 32 || token.length > 128) {
+    throw new HttpError(400, invalidEmailActionLinkMessage());
+  }
+  const tokenHash = await sha256(token);
+  const now = nowIso();
+  const claimId = makeId();
+  const results = await env.DB.batch([
+    env.DB.prepare(`UPDATE email_action_tokens SET used_at=?,claim_id=?
+      WHERE token_hash=? AND purpose='email_verification' AND used_at IS NULL AND expires_at>?`)
+      .bind(now, claimId, tokenHash, now),
+    env.DB.prepare(`UPDATE users SET email_verified_at=COALESCE(email_verified_at,?)
+      WHERE id=(SELECT user_id FROM email_action_tokens
+        WHERE token_hash=? AND purpose='email_verification' AND used_at=? AND claim_id=?)`)
+      .bind(now, tokenHash, now, claimId),
+    env.DB.prepare(`UPDATE email_action_tokens SET used_at=?,claim_id=?
+      WHERE user_id=(SELECT user_id FROM email_action_tokens
+        WHERE token_hash=? AND purpose='email_verification' AND used_at=? AND claim_id=?)
+        AND purpose='email_verification' AND used_at IS NULL`)
+      .bind(now, claimId, tokenHash, now, claimId)
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[1]?.meta?.changes || 0) !== 1) {
+    throw new HttpError(400, invalidEmailActionLinkMessage());
+  }
+  return json({ ok: true, message: "Email verified. You can now request a password reset." });
+}
+async function completePasswordReset(request, env) {
+  const body = await bodyJson(request);
+  const token = body.token;
+  if (typeof token !== "string" || token.length < 32 || token.length > 128) {
+    throw new HttpError(400, invalidEmailActionLinkMessage());
+  }
+  if (typeof body.password !== "string" || body.password.length < 12 || body.password.length > 200) {
+    throw new HttpError(400, "Password must be between 12 and 200 characters.");
+  }
+  const tokenHash = await sha256(token);
+  const salt = base64url(crypto.getRandomValues(new Uint8Array(16)));
+  const hash = await passwordHash(body.password, salt);
+  const now = nowIso();
+  const claimId = makeId();
+  const results = await env.DB.batch([
+    env.DB.prepare(`UPDATE email_action_tokens SET used_at=?,claim_id=?
+      WHERE token_hash=? AND purpose='password_reset' AND used_at IS NULL AND expires_at>?`)
+      .bind(now, claimId, tokenHash, now),
+    env.DB.prepare(`UPDATE users SET password_hash=?,password_salt=?
+      WHERE id=(SELECT user_id FROM email_action_tokens
+        WHERE token_hash=? AND purpose='password_reset' AND used_at=? AND claim_id=?)
+        AND email_verified_at IS NOT NULL`)
+      .bind(hash, salt, tokenHash, now, claimId),
+    env.DB.prepare(`UPDATE email_action_tokens SET used_at=?,claim_id=?
+      WHERE user_id=(SELECT t.user_id FROM email_action_tokens t
+        JOIN users u ON u.id=t.user_id
+        WHERE t.token_hash=? AND t.purpose='password_reset' AND t.used_at=? AND t.claim_id=?
+          AND u.password_hash=? AND u.password_salt=?)
+        AND purpose='password_reset' AND used_at IS NULL`)
+      .bind(now, claimId, tokenHash, now, claimId, hash, salt),
+    env.DB.prepare(`DELETE FROM sessions WHERE user_id=(SELECT t.user_id FROM email_action_tokens t
+      JOIN users u ON u.id=t.user_id
+      WHERE t.token_hash=? AND t.purpose='password_reset' AND t.used_at=? AND t.claim_id=?
+        AND u.password_hash=? AND u.password_salt=?)`)
+      .bind(tokenHash, now, claimId, hash, salt)
+  ]);
+  if (Number(results?.[0]?.meta?.changes || 0) !== 1 ||
+      Number(results?.[1]?.meta?.changes || 0) !== 1) {
+    throw new HttpError(400, invalidEmailActionLinkMessage());
+  }
+  return json({ ok: true, message: "Password updated. Sign in with your new password." }, 200, {
+    "Set-Cookie": clearCookie(request)
+  });
+}
 function serializeJob(row) {
   return { id: row.id, name: row.name, builder: row.builder, subdivision: row.subdivision, lot: row.lot, address: row.address, status: row.status, permission: row.permission || null, createdAt: row.created_at, updatedAt: row.updated_at };
 }
@@ -306,6 +554,23 @@ async function handleApi(request, env, url) {
   const method = request.method;
 
   if (path === "/api/health" && method === "GET") return json({ ok: true, service: "insulation-takeoff" });
+
+  if (path === "/api/password-recovery/status" && method === "GET") {
+    return getRecoveryStatus(request, env);
+  }
+  if (path === "/api/password-reset/request" && method === "POST") {
+    return requestPasswordReset(request, env);
+  }
+  if (path === "/api/password-reset/complete" && method === "POST") {
+    return completePasswordReset(request, env);
+  }
+  if (path === "/api/email-verification/request" && method === "POST") {
+    return requestEmailVerification(request, env);
+  }
+  if (path === "/api/email-verification/confirm" && method === "POST") {
+    const body = await bodyJson(request);
+    return confirmEmailVerification(env, body.token);
+  }
 
   if (path === "/api/transcription-status" && method === "GET") {
     await requireUser(request, env);

@@ -19,3 +19,4 @@ migrations_dir = "worker/migrations"
 [vars]
 APP_NAME = "Insulation Takeoff"
 SESSION_DAYS = "14"
+APP_BASE_URL = "https://insulation-takeoff.mleo0705.workers.dev"
