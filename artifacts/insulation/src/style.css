@@ -80,6 +80,8 @@ p { line-height: 1.5; }
 .page-heading p { color: #656b80; margin: 4px 0; }
 .card { background: white; border: 1px solid #e2e8f0; border-radius: 12px; padding: var(--ui-card-space); margin: 12px 0; box-shadow: 0 4px 14px #102b4c0d; }
 .auth-card { max-width: 480px; margin: 7vh auto; }
+.text-link { min-height: 44px; padding: 6px 0; border: 0; background: transparent; color: #123b68; text-decoration: underline; text-underline-offset: 3px; }
+.auth-recovery-notice { padding: 11px 12px; border: 1px solid #d6dfeb; border-radius: 9px; background: #f2f6fa; color: #314b66; font-size: 14px; }
 label { display: block; font-size: var(--ui-label); font-weight: 650; margin: 12px 0; }
 input, textarea, select { display: block; width: 100%; min-height: var(--ui-control-height); padding: 8px 10px; border: 1px solid #d6dfeb; border-radius: 8px; margin-top: 5px; background: white; color: #102b4c; font-size: var(--ui-body); line-height: 1.5; }
 textarea { resize: vertical; }

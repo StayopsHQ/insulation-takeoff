@@ -135,7 +135,49 @@ function renderShell(content, { jobsLanding = false } = {}) {
   }
 }
 
-function renderAuth(setup = false) {
+function renderAuth(setup = false, recoveryView = "login", recoveryEmail = "", resetToken = "") {
+  if (!setup && recoveryView === "request-reset") {
+    renderShell(`
+      <section class="auth-card card">
+        <h1>Forgot password?</h1>
+        <p>Enter the verified email address for your account. If recovery is available, a single-use reset link will be sent.</p>
+        <p class="auth-recovery-notice" role="status">Password recovery email is not configured yet. No email will be sent until an approved provider and verified-email flow are set up.</p>
+        <form id="passwordResetRequestForm">
+          <label>Email<input id="recoveryEmail" type="email" autocomplete="email" value="${escapeHtml(recoveryEmail)}" required></label>
+          <button id="sendPasswordReset" type="submit" class="primary block">Request reset link</button>
+          <p id="passwordResetRequestMessage" class="error" role="alert" aria-live="polite"></p>
+        </form>
+        <button id="recoveryBackToSignIn" type="button" class="text-link">Back to sign in</button>
+      </section>`);
+    document.querySelector("#passwordResetRequestForm").addEventListener("submit", event => {
+      event.preventDefault();
+      document.querySelector("#passwordResetRequestMessage").textContent =
+        "Password recovery is not configured yet. No email was sent. Contact your administrator for help.";
+    });
+    document.querySelector("#recoveryBackToSignIn").addEventListener("click", () => renderAuth());
+    return;
+  }
+  if (!setup && recoveryView === "set-password") {
+    const hasToken = Boolean(resetToken);
+    renderShell(`
+      <section class="auth-card card">
+        <h1>Set a new password</h1>
+        <p>Reset links are single-use and time-limited. Your password is never sent by email.</p>
+        <p class="auth-recovery-notice error" role="alert">
+          ${hasToken
+            ? "Password recovery is not configured yet. No password has been changed. Contact your administrator for help."
+            : "This reset link is missing or invalid. Request a new link or contact your administrator."}
+        </p>
+        <form id="setNewPasswordForm">
+          <label>New password<input type="password" autocomplete="new-password" minlength="12" disabled></label>
+          <label>Confirm new password<input type="password" autocomplete="new-password" minlength="12" disabled></label>
+          <button type="submit" class="primary block" disabled>Set new password</button>
+        </form>
+        <button id="recoveryBackToSignIn" type="button" class="text-link">Back to sign in</button>
+      </section>`);
+    document.querySelector("#recoveryBackToSignIn").addEventListener("click", () => renderAuth());
+    return;
+  }
   renderShell(`
     <section class="auth-card card">
       <h1>${setup ? "Create the first account" : "Sign in"}</h1>
@@ -146,7 +188,11 @@ function renderAuth(setup = false) {
       <label>Password<input id="password" type="password" autocomplete="${setup ? "new-password" : "current-password"}" minlength="12" required></label>
       ${button(setup ? "Create administrator" : "Sign in", "authSubmit", "primary block")}
       <p id="authError" class="error" role="alert"></p>
+      ${setup ? "" : `<button id="forgotPassword" type="button" class="text-link">Forgot password?</button>`}
     </section>`);
+  document.querySelector("#forgotPassword")?.addEventListener("click", () => {
+    renderAuth(false, "request-reset", document.querySelector("#email").value.trim());
+  });
   document.querySelector("#authSubmit").addEventListener("click", async () => {
     const email = document.querySelector("#email").value.trim();
     const password = document.querySelector("#password").value;
@@ -339,6 +385,16 @@ async function deleteLearnedCorrection(id) {
 }
 
 async function bootstrap() {
+  const url = new URL(window.location.href);
+  const resetToken = url.searchParams.get("reset") || "";
+  if (resetToken) {
+    url.searchParams.delete("reset");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    state.user = null;
+    clearPrivateLearningCache();
+    renderAuth(false, "set-password", "", resetToken);
+    return;
+  }
   try {
     const result = await api.me();
     if (state.user?.id !== result.user.id) {
