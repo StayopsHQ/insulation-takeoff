@@ -1,5 +1,3 @@
--- Proposal only: this file is intentionally outside wrangler.toml's
--- migrations_dir and is never applied by preview startup or deployment.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS correction_learning_preferences (

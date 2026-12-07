@@ -36,17 +36,19 @@
   excluded from future interpretations; they do not rewrite existing reviews
   or saved measurements.
 
-## Database enablement requires separate approval
+## Database enablement status
 
 **No schema change has been applied to an existing database.**
 
-The additive proposal is:
+The additive migration is:
 
-`worker/pending-migrations/0003_user_correction_learning.sql`
+`worker/migrations/0003_user_correction_learning.sql`
 
-It is deliberately outside `worker/migrations`, which the local startup script
-automatically applies. Do not move it there, run it against an existing D1
-database, or deploy it without explicit approval for that environment.
+It is in Wrangler's configured migration directory. Local startup applies it
+only to local D1; deploying the Worker does not apply it to remote D1. Production
+application was explicitly approved but Cloudflare rejected the remote migration
+because the current token lacks D1 write permission (error 7500). Do not retry
+until that permission is available.
 
 It adds user-owned preferences, paired correction examples, and idempotent
 edit observations. Atomic claims prevent duplicate counting under retries.
@@ -57,9 +59,9 @@ Until approved and enabled, interpretation/review/calculation continue normally.
 Management reports unavailable storage, and attempted example saves honestly
 report that nothing was learned. The edited measurement remains in the draft.
 
-Once separately approved, back up/verify the intended database and apply only
-the reviewed additive schema to that environment. No replacement database,
-data deletion, formula change or new AI provider is required.
+The intended production database must be verified by both configured name and
+ID before applying the migration. No replacement database, data deletion,
+formula change or new AI provider is required.
 
 ## Verification
 

@@ -8,7 +8,7 @@ export async function privateLearningDb({ storage = true } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(await readFile(new URL("../../worker/migrations/0001_initial.sql",import.meta.url),"utf8"));
   db.exec(await readFile(new URL("../../worker/migrations/0002_login_rate_limits.sql",import.meta.url),"utf8"));
-  if (storage) db.exec(await readFile(new URL("../../worker/pending-migrations/0003_user_correction_learning.sql",import.meta.url),"utf8"));
+  if (storage) db.exec(await readFile(new URL("../../worker/migrations/0003_user_correction_learning.sql",import.meta.url),"utf8"));
   for (const [id,role] of [["owner-a","member"],["owner-b","admin"]]) {
     db.prepare("INSERT INTO users VALUES (?,?,?,?,?,?,?)")
       .run(id,`${id}@test.invalid`,id,"not-a-real-hash","test-only-salt",role,"2026-01-01");
