@@ -9,6 +9,12 @@ Use the configured D1 database ID in `wrangler.toml` to verify the Cloudflare ac
 
 **How to apply:** Match the Wrangler D1 ID against the selected account's database list before deployment or migrations. If it does not match, stop and ask for the intended account. Do not run remote migrations or deploy without explicit approval. Adding a Worker secret in the dashboard deploys immediately; use Wrangler's versions secret workflow to stage it when deployment is not approved.
 
+Cloudflare is this app's production runtime; Replit is the editing and local-preview environment. A Cloudflare Worker secret is not expected to appear in Replit's secret list.
+
+**Why:** The user clarified that this work targets Cloudflare, not Replit.
+
+**How to apply:** Verify production secrets and runtime behavior on the configured Cloudflare Worker. Check Replit secrets only when diagnosing the separate local preview.
+
 Read access does not imply migration permission. A successful D1 list or SELECT may still leave remote migrations blocked by a missing D1 write permission (Cloudflare error 7500).
 
 **Why:** Wrangler could inspect the exact production database, but Cloudflare rejected the authorized migration at the D1 query endpoint.
