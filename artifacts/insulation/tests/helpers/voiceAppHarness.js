@@ -90,29 +90,13 @@ export async function voiceAppHarness(available = true, {
     async logout() { calls.push("logout"); return {ok:true}; },
     async passwordRecoveryStatus() {
       calls.push("password-recovery-status");
-      return { available: Boolean(api.recoveryAvailable) };
+      return { available: Boolean(api.recoveryAvailable), method: "pin" };
     },
-    async requestPasswordReset(email) {
-      calls.push("password-reset-request");
-      api.lastRecoveryEmail = email;
-      if (api.failRecoveryRequest) throw new Error("Password recovery email is not configured. No email was sent.");
-      return { ok:true, message:"If the address belongs to a verified account, password reset instructions will be sent." };
-    },
-    async completePasswordReset(token, password) {
-      calls.push("password-reset-complete");
-      api.lastReset = { token, password };
-      if (api.failPasswordReset) throw new Error("This link is invalid or expired.");
+    async resetPasswordWithPin(recoveryPin, password) {
+      calls.push("password-reset-pin");
+      api.lastReset = { recoveryPin, password };
+      if (api.failPasswordReset) throw new Error("Recovery could not be completed. Check the PIN and try again.");
       return { ok:true, message:"Password updated. Sign in with your new password." };
-    },
-    async requestEmailVerification(email) {
-      calls.push("email-verification-request");
-      api.lastVerificationEmail = email;
-      return { ok:true, message:"If the address belongs to an account, email verification instructions will be sent." };
-    },
-    async confirmEmailVerification(token) {
-      calls.push("email-verification-confirm");
-      api.lastVerificationToken = token;
-      return { ok:true, message:"Email verified. You can now request a password reset." };
     },
     async shareJob(jobId,payload) {
       calls.push("share");

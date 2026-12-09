@@ -4,3 +4,4 @@
 - [Voice takeoff workflow](voice-takeoff-workflow.md) — native microphone CTA is primary; manual entry is separate; stop and review before processing.
 - [User-confirmed category rules](category-rules.md) — separate attic/roof categories, exterior-only caulk and optional garage-ceiling add-ons.
 - [Private correction learning](private-correction-learning.md) — user-owned examples, no global training; numeric changes remain proposals, never blanket replacements.
+- [Owner PIN recovery](owner-pin-recovery.md) — password recovery uses a secret PIN for the first administrator and existing rate-limit storage, not email or a new migration.

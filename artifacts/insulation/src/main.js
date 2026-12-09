@@ -135,143 +135,73 @@ function renderShell(content, { jobsLanding = false } = {}) {
   }
 }
 
-function renderAuth(setup = false, recoveryView = "login", recoveryEmail = "", resetToken = "") {
+function renderAuth(setup = false, recoveryView = "login") {
   const returnToLogin = () => renderAuth();
-  if (!setup && ["request-reset", "request-verification"].includes(recoveryView)) {
-    const verification = recoveryView === "request-verification";
-    const formId = verification ? "emailVerificationRequestForm" : "passwordResetRequestForm";
-    const messageId = verification ? "emailVerificationRequestMessage" : "passwordResetRequestMessage";
-    const buttonId = verification ? "sendEmailVerification" : "sendPasswordReset";
-    const heading = verification ? "Verify your email" : "Forgot password?";
-    const description = verification
-      ? "Enter the email address on your account. Verification links are sent only to the address already on file."
-      : "Enter your account email. Only verified account addresses can receive a single-use reset link.";
+  if (!setup && recoveryView === "request-reset") {
     renderShell(`
       <section class="auth-card card">
-        <h1>${heading}</h1>
-        <p>${description}</p>
-        <p id="recoveryDeliveryStatus" class="auth-recovery-notice" role="status" aria-live="polite">Checking email delivery setup…</p>
-        <form id="${formId}">
-          <label>Email<input id="recoveryEmail" type="email" autocomplete="email" value="${escapeHtml(recoveryEmail)}" required></label>
-          <button id="${buttonId}" type="submit" class="primary block" disabled>${verification ? "Request verification link" : "Request reset link"}</button>
-          <p id="${messageId}" class="error" role="alert" aria-live="polite"></p>
+        <h1>Reset password</h1>
+        <p>This resets the first administrator account. No email is sent.</p>
+        <p id="passwordResetStatus" class="auth-recovery-notice" role="status" aria-live="polite">Checking recovery setup…</p>
+        <form id="passwordResetPinForm" data-testid="form-password-reset-pin">
+          <label>Recovery PIN<input id="recoveryPin" data-testid="input-recovery-pin" type="password" autocomplete="off" minlength="8" maxlength="256" spellcheck="false" required disabled></label>
+          <label>New password<input id="newPassword" data-testid="input-new-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required disabled></label>
+          <label>Confirm new password<input id="confirmNewPassword" data-testid="input-confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="200" required disabled></label>
+          <button id="submitPasswordReset" data-testid="button-reset-password" type="submit" class="primary block" disabled>Reset password</button>
+          <p id="passwordResetMessage" class="error" role="alert" aria-live="polite"></p>
         </form>
-        <button id="recoveryBackToSignIn" type="button" class="text-link">Back to sign in</button>
+        <button id="recoveryBackToSignIn" data-testid="button-back-to-sign-in" type="button" class="text-link">Back to sign in</button>
       </section>`);
-    let deliveryAvailable = false;
-    const submitButton = document.querySelector(`#${buttonId}`);
-    const statusNode = document.querySelector("#recoveryDeliveryStatus");
-    const messageNode = document.querySelector(`#${messageId}`);
-    document.querySelector(`#${formId}`).addEventListener("submit", async event => {
+    let recoveryAvailable = false;
+    const form = document.querySelector("#passwordResetPinForm");
+    const submitButton = document.querySelector("#submitPasswordReset");
+    const statusNode = document.querySelector("#passwordResetStatus");
+    const messageNode = document.querySelector("#passwordResetMessage");
+    const recoveryInputs = ["#recoveryPin", "#newPassword", "#confirmNewPassword"]
+      .map(selector => document.querySelector(selector));
+    form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (!deliveryAvailable) {
-        messageNode.textContent = "Email delivery is not configured. No email was sent.";
+      if (!recoveryAvailable) {
+        messageNode.textContent = "Password recovery is unavailable. Contact the app owner.";
+        return;
+      }
+      const recoveryPin = document.querySelector("#recoveryPin").value;
+      const password = document.querySelector("#newPassword").value;
+      if (password !== document.querySelector("#confirmNewPassword").value) {
+        messageNode.textContent = "The passwords do not match.";
         return;
       }
       submitButton.disabled = true;
       messageNode.textContent = "";
       try {
-        const email = document.querySelector("#recoveryEmail").value.trim();
-        const result = verification
-          ? await api.requestEmailVerification(email)
-          : await api.requestPasswordReset(email);
+        const result = await api.resetPasswordWithPin(recoveryPin, password);
+        document.querySelector("#recoveryPin").value = "";
+        document.querySelector("#newPassword").value = "";
+        document.querySelector("#confirmNewPassword").value = "";
         messageNode.textContent = result.message;
         messageNode.className = "auth-recovery-notice";
+        recoveryInputs.forEach(input => { input.disabled = true; });
       } catch (error) {
-        messageNode.textContent = error.message || "Email delivery is unavailable. No email was sent.";
+        messageNode.textContent = error.message || "Recovery could not be completed. Check the PIN and try again.";
         messageNode.className = "error";
       } finally {
-        submitButton.disabled = false;
+        submitButton.disabled = !recoveryAvailable || messageNode.className === "auth-recovery-notice";
       }
     });
     document.querySelector("#recoveryBackToSignIn").addEventListener("click", returnToLogin);
     api.passwordRecoveryStatus().then(result => {
-      deliveryAvailable = Boolean(result.available);
-      submitButton.disabled = !deliveryAvailable;
-      statusNode.textContent = deliveryAvailable
-        ? "Email settings are present. The sender domain is checked before sending, and requests receive the same response whether or not an account matches."
-        : "Email delivery is not configured. No email will be sent until the app owner configures Resend and a verified sending domain.";
+      recoveryAvailable = Boolean(result.available && result.method === "pin");
+      recoveryInputs.forEach(input => { input.disabled = !recoveryAvailable; });
+      submitButton.disabled = !recoveryAvailable;
+      statusNode.textContent = recoveryAvailable
+        ? "Enter the recovery PIN and a new password. The PIN is checked securely and never stored."
+        : "Recovery PIN is not configured. Password reset is unavailable; contact the app owner.";
     }).catch(() => {
-      deliveryAvailable = false;
+      recoveryAvailable = false;
+      recoveryInputs.forEach(input => { input.disabled = true; });
       submitButton.disabled = true;
-      statusNode.textContent = "Email delivery setup could not be checked. No email will be sent.";
+      statusNode.textContent = "Recovery setup could not be checked. Password reset is unavailable.";
     });
-    return;
-  }
-  if (!setup && recoveryView === "set-password") {
-    const hasToken = Boolean(resetToken);
-    renderShell(`
-      <section class="auth-card card">
-        <h1>Set a new password</h1>
-        <p>Reset links expire after 30 minutes and can be used once. Your password is never emailed.</p>
-        <p id="resetActionMessage" class="auth-recovery-notice" role="status" aria-live="polite">${hasToken
-          ? "Choose a new password with at least 12 characters."
-          : "This reset link is missing. Request a new link."}</p>
-        <form id="setNewPasswordForm" ${hasToken ? "" : "hidden"}>
-          <label>New password<input id="newPassword" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
-          <label>Confirm new password<input id="confirmNewPassword" type="password" autocomplete="new-password" minlength="12" maxlength="200" required></label>
-          <button id="submitNewPassword" type="submit" class="primary block">Set new password</button>
-        </form>
-        <button id="recoveryBackToSignIn" type="button" class="text-link">Back to sign in</button>
-      </section>`);
-    document.querySelector("#setNewPasswordForm").addEventListener("submit", async event => {
-      event.preventDefault();
-      const message = document.querySelector("#resetActionMessage");
-      const password = document.querySelector("#newPassword").value;
-      if (password !== document.querySelector("#confirmNewPassword").value) {
-        message.className = "error";
-        message.textContent = "The passwords do not match.";
-        return;
-      }
-      const submit = document.querySelector("#submitNewPassword");
-      submit.disabled = true;
-      message.className = "auth-recovery-notice";
-      message.textContent = "Updating password…";
-      try {
-        const result = await api.completePasswordReset(resetToken, password);
-        document.querySelector("#setNewPasswordForm").hidden = true;
-        document.querySelector("#newPassword").value = "";
-        document.querySelector("#confirmNewPassword").value = "";
-        resetToken = "";
-        message.textContent = result.message;
-      } catch (error) {
-        message.className = "error";
-        message.textContent = error.message || "This link is invalid or expired. Request a new link.";
-        submit.disabled = false;
-      }
-    });
-    document.querySelector("#recoveryBackToSignIn").addEventListener("click", returnToLogin);
-    return;
-  }
-  if (!setup && recoveryView === "verify-email") {
-    const hasToken = Boolean(resetToken);
-    renderShell(`
-      <section class="auth-card card">
-        <h1>Verify your email</h1>
-        <p>This link is single-use and expires after 24 hours.</p>
-        <p id="emailVerificationMessage" class="auth-recovery-notice" role="status" aria-live="polite">${hasToken
-          ? "Select Verify email to confirm this address."
-          : "This verification link is missing. Request a new link."}</p>
-        <button id="confirmEmailVerification" type="button" class="primary block" ${hasToken ? "" : "disabled"}>Verify email</button>
-        <button id="recoveryBackToSignIn" type="button" class="text-link">Back to sign in</button>
-      </section>`);
-    document.querySelector("#confirmEmailVerification").addEventListener("click", async () => {
-      const button = document.querySelector("#confirmEmailVerification");
-      const message = document.querySelector("#emailVerificationMessage");
-      button.disabled = true;
-      message.textContent = "Verifying email…";
-      try {
-        const result = await api.confirmEmailVerification(resetToken);
-        resetToken = "";
-        message.textContent = result.message;
-        button.hidden = true;
-      } catch (error) {
-        message.className = "error";
-        message.textContent = error.message || "This link is invalid or expired. Request a new link.";
-        button.disabled = false;
-      }
-    });
-    document.querySelector("#recoveryBackToSignIn").addEventListener("click", returnToLogin);
     return;
   }
   renderShell(`
@@ -285,15 +215,11 @@ function renderAuth(setup = false, recoveryView = "login", recoveryEmail = "", r
       ${button(setup ? "Create administrator" : "Sign in", "authSubmit", "primary block")}
       <p id="authError" class="error" role="alert"></p>
       ${setup ? "" : `<div class="auth-recovery-links">
-        <button id="forgotPassword" type="button" class="text-link">Forgot password?</button>
-        <button id="verifyEmail" type="button" class="text-link">Verify email</button>
+        <button id="forgotPassword" data-testid="button-forgot-password" type="button" class="text-link">Forgot password?</button>
       </div>`}
     </section>`);
   document.querySelector("#forgotPassword")?.addEventListener("click", () => {
-    renderAuth(false, "request-reset", document.querySelector("#email").value.trim());
-  });
-  document.querySelector("#verifyEmail")?.addEventListener("click", () => {
-    renderAuth(false, "request-verification", document.querySelector("#email").value.trim());
+    renderAuth(false, "request-reset");
   });
   document.querySelector("#authSubmit").addEventListener("click", async () => {
     const email = document.querySelector("#email").value.trim();
@@ -489,16 +415,12 @@ async function deleteLearnedCorrection(id) {
 async function bootstrap() {
   const url = new URL(window.location.href);
   const fragment = new URLSearchParams(url.hash.startsWith("#") ? url.hash.slice(1) : url.hash);
-  const resetToken = fragment.get("reset") || url.searchParams.get("reset") || "";
-  const verificationToken = fragment.get("verify") || url.searchParams.get("verify") || "";
-  if (resetToken || verificationToken) {
+  if (fragment.has("reset") || fragment.has("verify") ||
+      url.searchParams.has("reset") || url.searchParams.has("verify")) {
     url.searchParams.delete("reset");
     url.searchParams.delete("verify");
+    url.hash = "";
     window.history.replaceState(null, "", `${url.pathname}${url.search}`);
-    state.user = null;
-    clearPrivateLearningCache();
-    renderAuth(false, resetToken ? "set-password" : "verify-email", "", resetToken || verificationToken);
-    return;
   }
   try {
     const result = await api.me();
